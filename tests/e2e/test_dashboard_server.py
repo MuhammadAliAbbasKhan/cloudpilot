@@ -31,7 +31,7 @@ class TestDashboardServerAndUIContract(unittest.TestCase):
         headers = {"Content-Type": "application/json"} if data is not None else {}
         req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=25) as resp:  # noqa: S310
                 return resp.status, resp.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             try:

@@ -125,9 +125,10 @@ class CloudPilotHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/profiles":
             profiles = list_aws_profiles()
             with _STATE_LOCK:
+                active_prof = _ACTIVE_CONNECTION["profile"]
                 active = {
                     "auth_method": _ACTIVE_CONNECTION["auth_method"],
-                    "profile": _ACTIVE_CONNECTION["profile"] or _resolve_initial_profile() or "",
+                    "profile": active_prof or ("cloudpilot" if "cloudpilot" in profiles else (profiles[0] if profiles else "")),
                     "region": _ACTIVE_CONNECTION["region"],
                     "role_arn": _ACTIVE_CONNECTION["role_arn"],
                     "auto_assume_role": _ACTIVE_CONNECTION["auto_assume_role"],
@@ -220,8 +221,12 @@ class CloudPilotHandler(http.server.SimpleHTTPRequestHandler):
             try:
                 body = json.loads(raw_body or "{}")
                 check_drift = bool(body.get("check_live_drift", True))
-                with _STATE_LOCK:
-                    prof = _ACTIVE_CONNECTION.get("profile") or _resolve_initial_profile()
+                prof = None
+                if check_drift:
+                    with _STATE_LOCK:
+                        prof = _ACTIVE_CONNECTION.get("profile")
+                    if not prof:
+                        prof = _resolve_initial_profile()
                 result = run_policy_and_drift_audit(check_live_drift=check_drift, profile=prof)
                 self._send_json(200, result)
             except Exception as exc:  # noqa: BLE001
