@@ -1,29 +1,487 @@
-"""AWS inventory & metrics collectors supporting both live (STS Read-Only) and demo modes."""
+"""Live AWS inventory & FinOps telemetry collector using AWS CLI v2 + STS Read-Only Role.
+
+Zero third-party Python dependencies required for live collection:
+uses temporary STS credentials via `aws sts assume-role` onto `cloudpilot-finops-engine-role`.
+"""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from engine.models import (
+    BudgetInfo,
     CloudInventory,
+    DailyCostPoint,
     DriftItem,
+    DynamoDBTableInfo,
     EBSVolumeInfo,
     EC2InstanceMetric,
     ElasticIPInfo,
+    IAMSummaryInfo,
+    S3BucketInfo,
+    SecurityGroupInfo,
+    ServiceCostItem,
+    VPCInfo,
 )
 from engine.utils.pricing import IDLE_EIP_MONTHLY_USD, ebs_monthly_cost, ec2_monthly_cost
+
+
+def _run_aws_json(
+    args: list[str],
+    env: dict[str, str],
+    ignore_errors: bool = False,
+) -> tuple[Any, str | None]:
+    """Execute an AWS CLI v2 command and return parsed JSON output."""
+    cmd = ["aws", *args, "--output", "json"]
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        err = proc.stderr.strip() or f"aws {' '.join(args[:2])} exited {proc.returncode}"
+        if ignore_errors:
+            return None, err
+        raise RuntimeError(err)
+    stdout = proc.stdout.strip()
+    if not stdout:
+        return {}, None
+    return json.loads(stdout), None
+
+
+def _build_aws_env(region: str, profile: str | None, role_arn: str | None) -> dict[str, str]:
+    """Build subprocess environment, optionally assuming the least-privilege read-only IAM role."""
+    env = os.environ.copy()
+    env["AWS_DEFAULT_REGION"] = region
+    if profile:
+        env["AWS_PROFILE"] = profile
+
+    if not role_arn:
+        return env
+
+    assumed, err = _run_aws_json(
+        [
+            "sts",
+            "assume-role",
+            "--role-arn",
+            role_arn,
+            "--role-session-name",
+            "cloudpilot-live-finops",
+            "--duration-seconds",
+            "3600",
+        ],
+        env=env,
+    )
+    if err or not assumed:
+        raise RuntimeError(f"Failed to assume role {role_arn}: {err}")
+
+    creds = assumed["Credentials"]
+    role_env = os.environ.copy()
+    role_env.pop("AWS_PROFILE", None)
+    role_env["AWS_ACCESS_KEY_ID"] = creds["AccessKeyId"]
+    role_env["AWS_SECRET_ACCESS_KEY"] = creds["SecretAccessKey"]
+    role_env["AWS_SESSION_TOKEN"] = creds["SessionToken"]
+    role_env["AWS_DEFAULT_REGION"] = region
+    return role_env
+
+
+def _fetch_cpu_stats_cli(env: dict[str, str], region: str, instance_id: str) -> tuple[float, float]:
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=7)
+    resp, _ = _run_aws_json(
+        [
+            "cloudwatch",
+            "get-metric-statistics",
+            "--region",
+            region,
+            "--namespace",
+            "AWS/EC2",
+            "--metric-name",
+            "CPUUtilization",
+            "--dimensions",
+            f"Name=InstanceId,Value={instance_id}",
+            "--start-time",
+            start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "--end-time",
+            end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "--period",
+            "3600",
+            "--statistics",
+            "Average",
+            "Maximum",
+        ],
+        env=env,
+        ignore_errors=True,
+    )
+    points = (resp or {}).get("Datapoints", [])
+    if not points:
+        return 0.0, 0.0
+    avgs = [float(p["Average"]) for p in points if "Average" in p]
+    maxes = sorted(float(p["Maximum"]) for p in points if "Maximum" in p)
+    avg_cpu = round(sum(avgs) / len(avgs), 2) if avgs else 0.0
+    p95_idx = min(len(maxes) - 1, int(0.95 * len(maxes)))
+    p95_cpu = round(maxes[p95_idx], 2) if maxes else 0.0
+    return avg_cpu, p95_cpu
+
+
+def _collect_s3_buckets(env: dict[str, str]) -> list[S3BucketInfo]:
+    data, _ = _run_aws_json(["s3api", "list-buckets"], env=env, ignore_errors=True)
+    buckets: list[S3BucketInfo] = []
+    for b in (data or {}).get("Buckets", []):
+        name = b["Name"]
+        loc, _ = _run_aws_json(
+            ["s3api", "get-bucket-location", "--bucket", name], env=env, ignore_errors=True
+        )
+        b_region = (loc or {}).get("LocationConstraint") or "us-east-1"
+
+        ver, _ = _run_aws_json(
+            ["s3api", "get-bucket-versioning", "--bucket", name], env=env, ignore_errors=True
+        )
+        versioning = (ver or {}).get("Status") == "Enabled"
+
+        enc, _ = _run_aws_json(
+            ["s3api", "get-bucket-encryption", "--bucket", name], env=env, ignore_errors=True
+        )
+        encrypted = bool((enc or {}).get("ServerSideEncryptionConfiguration", {}).get("Rules"))
+
+        pab, _ = _run_aws_json(
+            ["s3api", "get-public-access-block", "--bucket", name], env=env, ignore_errors=True
+        )
+        cfg = (pab or {}).get("PublicAccessBlockConfiguration", {})
+        public_blocked = all(
+            bool(cfg.get(k, False))
+            for k in (
+                "BlockPublicAcls",
+                "IgnorePublicAcls",
+                "BlockPublicPolicy",
+                "RestrictPublicBuckets",
+            )
+        )
+
+        tag_resp, _ = _run_aws_json(
+            ["s3api", "get-bucket-tagging", "--bucket", name], env=env, ignore_errors=True
+        )
+        tags = {t["Key"]: t["Value"] for t in (tag_resp or {}).get("TagSet", [])}
+
+        buckets.append(
+            S3BucketInfo(
+                name=name,
+                region=b_region,
+                versioning_enabled=versioning,
+                encrypted=encrypted,
+                public_access_blocked=public_blocked,
+                tags=tags,
+            )
+        )
+    return buckets
+
+
+def _collect_dynamodb_tables(env: dict[str, str], region: str) -> list[DynamoDBTableInfo]:
+    data, _ = _run_aws_json(
+        ["dynamodb", "list-tables", "--region", region], env=env, ignore_errors=True
+    )
+    tables: list[DynamoDBTableInfo] = []
+    for name in (data or {}).get("TableNames", []):
+        desc, _ = _run_aws_json(
+            ["dynamodb", "describe-table", "--region", region, "--table-name", name],
+            env=env,
+            ignore_errors=True,
+        )
+        t = (desc or {}).get("Table", {})
+        billing = t.get("BillingModeSummary", {}).get("BillingMode", "PROVISIONED")
+        tables.append(
+            DynamoDBTableInfo(
+                name=name,
+                status=t.get("TableStatus", "UNKNOWN"),
+                billing_mode=billing,
+                item_count=int(t.get("ItemCount", 0)),
+                size_bytes=int(t.get("TableSizeBytes", 0)),
+            )
+        )
+    return tables
+
+
+def _collect_budgets(env: dict[str, str], account_id: str) -> list[BudgetInfo]:
+    data, _ = _run_aws_json(
+        ["budgets", "describe-budgets", "--account-id", account_id],
+        env=env,
+        ignore_errors=True,
+    )
+    budgets: list[BudgetInfo] = []
+    for b in (data or {}).get("Budgets", []):
+        limit = float(b.get("BudgetLimit", {}).get("Amount", 0.0))
+        calc = b.get("CalculatedSpend", {})
+        actual = float(calc.get("ActualSpend", {}).get("Amount", 0.0))
+        forecast = float(calc.get("ForecastedSpend", {}).get("Amount", actual))
+        budgets.append(
+            BudgetInfo(
+                name=b.get("BudgetName", "unnamed"),
+                limit_usd=round(limit, 2),
+                actual_spend_usd=round(actual, 2),
+                forecasted_spend_usd=round(forecast, 2),
+                time_unit=b.get("TimeUnit", "MONTHLY"),
+            )
+        )
+    return budgets
+
+
+def _collect_iam_summary(env: dict[str, str]) -> IAMSummaryInfo:
+    users_data, _ = _run_aws_json(["iam", "list-users"], env=env, ignore_errors=True)
+    roles_data, _ = _run_aws_json(["iam", "list-roles"], env=env, ignore_errors=True)
+    pol_data, _ = _run_aws_json(
+        ["iam", "list-policies", "--scope", "Local"], env=env, ignore_errors=True
+    )
+
+    users = [u["UserName"] for u in (users_data or {}).get("Users", [])]
+    roles = [
+        r["RoleName"]
+        for r in (roles_data or {}).get("Roles", [])
+        if not r["RoleName"].startswith("AWSServiceRoleFor")
+    ]
+    policies = [p["PolicyName"] for p in (pol_data or {}).get("Policies", [])]
+    return IAMSummaryInfo(users=users, roles=roles, custom_policies=policies)
+
+
+def _collect_vpcs_and_sgs(env: dict[str, str], region: str) -> tuple[list[VPCInfo], list[SecurityGroupInfo]]:
+    vpc_data, _ = _run_aws_json(
+        ["ec2", "describe-vpcs", "--region", region], env=env, ignore_errors=True
+    )
+    vpcs: list[VPCInfo] = []
+    for v in (vpc_data or {}).get("Vpcs", []):
+        tags = {t["Key"]: t["Value"] for t in v.get("Tags", [])}
+        vpcs.append(
+            VPCInfo(
+                vpc_id=v["VpcId"],
+                cidr_block=v.get("CidrBlock", ""),
+                is_default=bool(v.get("IsDefault", False)),
+                state=v.get("State", "available"),
+                name=tags.get("Name", "default-vpc" if v.get("IsDefault") else v["VpcId"]),
+            )
+        )
+
+    sg_data, _ = _run_aws_json(
+        ["ec2", "describe-security-groups", "--region", region], env=env, ignore_errors=True
+    )
+    sgs: list[SecurityGroupInfo] = []
+    for sg in (sg_data or {}).get("SecurityGroups", []):
+        perms = sg.get("IpPermissions", [])
+        open_ssh = False
+        for p in perms:
+            from_p = p.get("FromPort")
+            to_p = p.get("ToPort")
+            proto = p.get("IpProtocol")
+            cidrs = [r.get("CidrIp") for r in p.get("IpRanges", [])]
+            if "0.0.0.0/0" in cidrs and (
+                proto == "-1" or (from_p is not None and to_p is not None and from_p <= 22 <= to_p)
+            ):
+                open_ssh = True
+        sgs.append(
+            SecurityGroupInfo(
+                group_id=sg["GroupId"],
+                group_name=sg.get("GroupName", ""),
+                vpc_id=sg.get("VpcId", ""),
+                open_ssh_world=open_ssh,
+                ingress_rule_count=len(perms),
+            )
+        )
+    return vpcs, sgs
+
+
+def _collect_cost_explorer(
+    env: dict[str, str], days: int = 14
+) -> tuple[list[DailyCostPoint], list[ServiceCostItem], str]:
+    """Query AWS Cost Explorer for daily cost series and service totals."""
+    today = datetime.now(timezone.utc).date()
+    start = (today - timedelta(days=days)).isoformat()
+    end = today.isoformat()
+
+    daily_resp, daily_err = _run_aws_json(
+        [
+            "ce",
+            "get-cost-and-usage",
+            "--region",
+            "us-east-1",
+            "--time-period",
+            f"Start={start},End={end}",
+            "--granularity",
+            "DAILY",
+            "--metrics",
+            "UnblendedCost",
+        ],
+        env=env,
+        ignore_errors=True,
+    )
+
+    daily_points: list[DailyCostPoint] = []
+    if daily_resp and daily_resp.get("ResultsByTime"):
+        for row in daily_resp["ResultsByTime"]:
+            dt = row["TimePeriod"]["Start"]
+            amt = float(row.get("Total", {}).get("UnblendedCost", {}).get("Amount", 0.0))
+            daily_points.append(DailyCostPoint(date=dt, amount_usd=round(amt, 4)))
+        status = "active"
+    else:
+        # Provide real date spine with $0.00 when Cost Explorer is newly activating
+        for offset in range(days, 0, -1):
+            dt = (today - timedelta(days=offset)).isoformat()
+            daily_points.append(DailyCostPoint(date=dt, amount_usd=0.0))
+        status = f"activating ({daily_err.splitlines()[0]})" if daily_err else "no_data"
+
+    svc_resp, _ = _run_aws_json(
+        [
+            "ce",
+            "get-cost-and-usage",
+            "--region",
+            "us-east-1",
+            "--time-period",
+            f"Start={start},End={end}",
+            "--granularity",
+            "MONTHLY",
+            "--metrics",
+            "UnblendedCost",
+            "--group-by",
+            "Type=DIMENSION,Key=SERVICE",
+        ],
+        env=env,
+        ignore_errors=True,
+    )
+    svc_totals: dict[str, float] = {}
+    for row in (svc_resp or {}).get("ResultsByTime", []):
+        for g in row.get("Groups", []):
+            name = g["Keys"][0]
+            amt = float(g.get("Metrics", {}).get("UnblendedCost", {}).get("Amount", 0.0))
+            svc_totals[name] = round(svc_totals.get(name, 0.0) + amt, 4)
+
+    services = [
+        ServiceCostItem(service=k, amount_usd=v)
+        for k, v in sorted(svc_totals.items(), key=lambda kv: -kv[1])
+        if v > 0
+    ]
+    return daily_points, services, status
+
+
+def collect_live_inventory(
+    region: str = "eu-north-1",
+    profile: str | None = "cloudpilot",
+    role_arn: str | None = None,
+) -> CloudInventory:
+    """Collect 100% live AWS telemetry across services using the CloudPilot read-only role."""
+    env = _build_aws_env(region=region, profile=profile, role_arn=role_arn)
+    identity, err = _run_aws_json(["sts", "get-caller-identity"], env=env)
+    if err or not identity:
+        raise RuntimeError(f"Failed AWS STS get-caller-identity: {err}")
+
+    account_id = identity["Account"]
+    identity_arn = identity["Arn"]
+
+    # EC2 instances
+    ec2_data, _ = _run_aws_json(
+        ["ec2", "describe-instances", "--region", region], env=env, ignore_errors=True
+    )
+    instances: list[EC2InstanceMetric] = []
+    for res in (ec2_data or {}).get("Reservations", []):
+        for inst in res.get("Instances", []):
+            state = inst["State"]["Name"]
+            if state == "terminated":
+                continue
+            tags = {t["Key"]: t["Value"] for t in inst.get("Tags", [])}
+            avg_cpu, p95_cpu = (
+                _fetch_cpu_stats_cli(env, region, inst["InstanceId"])
+                if state == "running"
+                else (0.0, 0.0)
+            )
+            itype = inst["InstanceType"]
+            imds_v2 = inst.get("MetadataOptions", {}).get("HttpTokens") == "required"
+            instances.append(
+                EC2InstanceMetric(
+                    instance_id=inst["InstanceId"],
+                    name=tags.get("Name", inst["InstanceId"]),
+                    environment=tags.get("Environment", "untagged"),
+                    instance_type=itype,
+                    state=state,
+                    avg_cpu_7d=avg_cpu,
+                    p95_cpu_7d=p95_cpu,
+                    monthly_cost_usd=ec2_monthly_cost(itype) if state == "running" else 0.0,
+                    tags=tags,
+                    imds_v2_enforced=imds_v2,
+                )
+            )
+
+    # EBS volumes
+    vol_data, _ = _run_aws_json(
+        ["ec2", "describe-volumes", "--region", region], env=env, ignore_errors=True
+    )
+    volumes: list[EBSVolumeInfo] = []
+    for vol in (vol_data or {}).get("Volumes", []):
+        tags = {t["Key"]: t["Value"] for t in vol.get("Tags", [])}
+        vtype = vol["VolumeType"]
+        size_gb = int(vol["Size"])
+        volumes.append(
+            EBSVolumeInfo(
+                volume_id=vol["VolumeId"],
+                size_gb=size_gb,
+                volume_type=vtype,
+                state=vol["State"],
+                encrypted=bool(vol.get("Encrypted", False)),
+                monthly_cost_usd=ebs_monthly_cost(vtype, size_gb),
+                environment=tags.get("Environment", "untagged"),
+                tags=tags,
+            )
+        )
+
+    # Elastic IPs
+    eip_data, _ = _run_aws_json(
+        ["ec2", "describe-addresses", "--region", region], env=env, ignore_errors=True
+    )
+    eips: list[ElasticIPInfo] = []
+    for addr in (eip_data or {}).get("Addresses", []):
+        associated = bool(addr.get("AssociationId"))
+        eips.append(
+            ElasticIPInfo(
+                allocation_id=addr.get("AllocationId", addr.get("PublicIp", "unknown")),
+                public_ip=addr.get("PublicIp", ""),
+                associated=associated,
+                monthly_cost_usd=0.0 if associated else IDLE_EIP_MONTHLY_USD,
+            )
+        )
+
+    s3_buckets = _collect_s3_buckets(env)
+    dynamodb_tables = _collect_dynamodb_tables(env, region)
+    budgets = _collect_budgets(env, account_id)
+    iam_summary = _collect_iam_summary(env)
+    vpcs, security_groups = _collect_vpcs_and_sgs(env, region)
+    daily_costs, service_costs, ce_status = _collect_cost_explorer(env)
+
+    return CloudInventory(
+        account_id=account_id,
+        region=region,
+        mode="live",
+        identity_arn=identity_arn,
+        ec2_instances=instances,
+        ebs_volumes=volumes,
+        elastic_ips=eips,
+        s3_buckets=s3_buckets,
+        dynamodb_tables=dynamodb_tables,
+        budgets=budgets,
+        vpcs=vpcs,
+        security_groups=security_groups,
+        iam_summary=iam_summary,
+        daily_costs=daily_costs,
+        service_costs=service_costs,
+        cost_explorer_status=ce_status,
+        drift_items=[],
+    )
 
 
 def collect_demo_inventory(
     account_id: str = "579888123281",
     region: str = "eu-north-1",
 ) -> CloudInventory:
-    """Return a realistic multi-environment AWS snapshot for zero-cost local development & tests."""
+    """Offline synthetic fixture used strictly for deterministic unit tests and EXP-001 benchmarks."""
     return CloudInventory(
         account_id=account_id,
         region=region,
         mode="demo",
+        identity_arn=f"arn:aws:sts::{account_id}:assumed-role/cloudpilot-finops-engine-role/test",
         ec2_instances=[
             EC2InstanceMetric(
                 instance_id="i-0a1b2c3d4e5f00001",
@@ -34,11 +492,7 @@ def collect_demo_inventory(
                 avg_cpu_7d=1.8,
                 p95_cpu_7d=4.2,
                 monthly_cost_usd=ec2_monthly_cost("t3.large"),
-                tags={
-                    "Project": "CloudPilot",
-                    "Environment": "lab",
-                    "ManagedBy": "Terraform",
-                },
+                tags={"Project": "CloudPilot", "Environment": "lab", "ManagedBy": "Terraform"},
                 imds_v2_enforced=True,
             ),
             EC2InstanceMetric(
@@ -50,11 +504,7 @@ def collect_demo_inventory(
                 avg_cpu_7d=11.4,
                 p95_cpu_7d=26.0,
                 monthly_cost_usd=ec2_monthly_cost("t3.medium"),
-                tags={
-                    "Project": "CloudPilot",
-                    "Environment": "staging",
-                    "ManagedBy": "Terraform",
-                },
+                tags={"Project": "CloudPilot", "Environment": "staging", "ManagedBy": "Terraform"},
                 imds_v2_enforced=True,
             ),
             EC2InstanceMetric(
@@ -66,11 +516,7 @@ def collect_demo_inventory(
                 avg_cpu_7d=46.5,
                 p95_cpu_7d=74.0,
                 monthly_cost_usd=ec2_monthly_cost("m6i.xlarge"),
-                tags={
-                    "Project": "CloudPilot",
-                    "Environment": "prod",
-                    "ManagedBy": "Terraform",
-                },
+                tags={"Project": "CloudPilot", "Environment": "prod", "ManagedBy": "Terraform"},
                 imds_v2_enforced=True,
             ),
             EC2InstanceMetric(
@@ -105,11 +551,7 @@ def collect_demo_inventory(
                 encrypted=True,
                 monthly_cost_usd=ebs_monthly_cost("gp2", 250),
                 environment="staging",
-                tags={
-                    "Project": "CloudPilot",
-                    "Environment": "staging",
-                    "ManagedBy": "Terraform",
-                },
+                tags={"Project": "CloudPilot", "Environment": "staging", "ManagedBy": "Terraform"},
             ),
             EBSVolumeInfo(
                 volume_id="vol-01112223334440003",
@@ -119,11 +561,7 @@ def collect_demo_inventory(
                 encrypted=True,
                 monthly_cost_usd=ebs_monthly_cost("gp3", 80),
                 environment="prod",
-                tags={
-                    "Project": "CloudPilot",
-                    "Environment": "prod",
-                    "ManagedBy": "Terraform",
-                },
+                tags={"Project": "CloudPilot", "Environment": "prod", "ManagedBy": "Terraform"},
             ),
         ],
         elastic_ips=[
@@ -150,132 +588,4 @@ def collect_demo_inventory(
                 summary="Manual console ingress rule detected outside Terraform state",
             )
         ],
-    )
-
-
-def _create_boto3_session(region: str, profile: str | None, role_arn: str | None) -> Any:
-    try:
-        import boto3  # type: ignore[import-not-found]
-    except ImportError as exc:
-        raise RuntimeError(
-            "boto3 is required for live AWS collection. Install it with: pip install boto3"
-        ) from exc
-
-    base_session = boto3.Session(profile_name=profile, region_name=region)
-    if not role_arn:
-        return base_session
-
-    sts = base_session.client("sts")
-    assumed = sts.assume_role(
-        RoleArn=role_arn,
-        RoleSessionName="cloudpilot-finops-collector",
-        DurationSeconds=3600,
-    )
-    creds = assumed["Credentials"]
-    return boto3.Session(
-        aws_access_key_id=creds["AccessKeyId"],
-        aws_secret_access_key=creds["SecretAccessKey"],
-        aws_session_token=creds["SessionToken"],
-        region_name=region,
-    )
-
-
-def _fetch_cpu_stats(cw_client: Any, instance_id: str) -> tuple[float, float]:
-    end = datetime.now(timezone.utc)
-    start = end - timedelta(days=7)
-    resp = cw_client.get_metric_statistics(
-        Namespace="AWS/EC2",
-        MetricName="CPUUtilization",
-        Dimensions=[{"Name": "InstanceId", "Value": instance_id}],
-        StartTime=start,
-        EndTime=end,
-        Period=3600,
-        Statistics=["Average", "Maximum"],
-    )
-    points = resp.get("Datapoints", [])
-    if not points:
-        return 0.0, 0.0
-    avgs = [p["Average"] for p in points if "Average" in p]
-    maxes = sorted(p["Maximum"] for p in points if "Maximum" in p)
-    avg_cpu = round(sum(avgs) / len(avgs), 2) if avgs else 0.0
-    p95_idx = min(len(maxes) - 1, int(0.95 * len(maxes)))
-    p95_cpu = round(maxes[p95_idx], 2) if maxes else 0.0
-    return avg_cpu, p95_cpu
-
-
-def collect_live_inventory(
-    region: str = "eu-north-1",
-    profile: str | None = "cloudpilot",
-    role_arn: str | None = None,
-) -> CloudInventory:
-    """Collect live AWS inventory using the least-privilege CloudPilot read-only role."""
-    session = _create_boto3_session(region=region, profile=profile, role_arn=role_arn)
-    sts = session.client("sts")
-    account_id = sts.get_caller_identity()["Account"]
-
-    ec2 = session.client("ec2", region_name=region)
-    cw = session.client("cloudwatch", region_name=region)
-
-    instances: list[EC2InstanceMetric] = []
-    for res in ec2.describe_instances().get("Reservations", []):
-        for inst in res.get("Instances", []):
-            state = inst["State"]["Name"]
-            if state == "terminated":
-                continue
-            tags = {t["Key"]: t["Value"] for t in inst.get("Tags", [])}
-            avg_cpu, p95_cpu = _fetch_cpu_stats(cw, inst["InstanceId"]) if state == "running" else (0.0, 0.0)
-            itype = inst["InstanceType"]
-            imds_v2 = inst.get("MetadataOptions", {}).get("HttpTokens") == "required"
-            instances.append(
-                EC2InstanceMetric(
-                    instance_id=inst["InstanceId"],
-                    name=tags.get("Name", inst["InstanceId"]),
-                    environment=tags.get("Environment", "unknown"),
-                    instance_type=itype,
-                    state=state,
-                    avg_cpu_7d=avg_cpu,
-                    p95_cpu_7d=p95_cpu,
-                    monthly_cost_usd=ec2_monthly_cost(itype) if state == "running" else 0.0,
-                    tags=tags,
-                    imds_v2_enforced=imds_v2,
-                )
-            )
-
-    volumes: list[EBSVolumeInfo] = []
-    for vol in ec2.describe_volumes().get("Volumes", []):
-        tags = {t["Key"]: t["Value"] for t in vol.get("Tags", [])}
-        vtype = vol["VolumeType"]
-        size_gb = int(vol["Size"])
-        volumes.append(
-            EBSVolumeInfo(
-                volume_id=vol["VolumeId"],
-                size_gb=size_gb,
-                volume_type=vtype,
-                state=vol["State"],
-                encrypted=bool(vol.get("Encrypted", False)),
-                monthly_cost_usd=ebs_monthly_cost(vtype, size_gb),
-                environment=tags.get("Environment", "unknown"),
-                tags=tags,
-            )
-        )
-
-    eips: list[ElasticIPInfo] = []
-    for addr in ec2.describe_addresses().get("Addresses", []):
-        associated = bool(addr.get("AssociationId"))
-        eips.append(
-            ElasticIPInfo(
-                allocation_id=addr.get("AllocationId", addr.get("PublicIp", "unknown")),
-                public_ip=addr.get("PublicIp", ""),
-                associated=associated,
-                monthly_cost_usd=0.0 if associated else IDLE_EIP_MONTHLY_USD,
-            )
-        )
-
-    return CloudInventory(
-        account_id=account_id,
-        region=region,
-        mode="live",
-        ec2_instances=instances,
-        ebs_volumes=volumes,
-        elastic_ips=eips,
     )

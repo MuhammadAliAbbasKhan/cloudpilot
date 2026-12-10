@@ -1,4 +1,4 @@
-"""FinOps waste, reliability, security, and tagging analyzers."""
+"""FinOps waste, reliability, security, and governance analyzers across live AWS services."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ def analyze_inventory(inventory: CloudInventory) -> list[Finding]:
         if inst.state == "running":
             if inst.avg_cpu_7d < 5.0 and inst.p95_cpu_7d < 15.0:
                 if inst.environment != "prod":
-                    # Non-prod idle: recommend stop/schedule or two-step downsize
                     projected = round(inst.monthly_cost_usd * 0.25, 2)
                     findings.append(
                         Finding(
@@ -60,7 +59,6 @@ def analyze_inventory(inventory: CloudInventory) -> list[Finding]:
                     )
             elif inst.avg_cpu_7d < 20.0 and inst.p95_cpu_7d < 40.0:
                 target = recommended_downsize(inst.instance_type)
-                # Reliability guardrail: never aggressively downsize prod if p95 >= 35%
                 if target and not (inst.environment == "prod" and inst.p95_cpu_7d >= 35.0):
                     projected = ec2_monthly_cost(target)
                     findings.append(
@@ -194,5 +192,94 @@ def analyze_inventory(inventory: CloudInventory) -> list[Finding]:
                     metadata={"public_ip": eip.public_ip},
                 )
             )
+
+    # 4. Live S3 Security & Governance Checks
+    for bucket in inventory.s3_buckets:
+        env_tag = bucket.tags.get("Environment", "global")
+        if not bucket.public_access_blocked:
+            findings.append(
+                Finding(
+                    category="security_risk",
+                    severity="high",
+                    resource_id=bucket.name,
+                    environment=env_tag,
+                    title=f"S3 bucket {bucket.name} lacks full Public Access Block",
+                    rationale="Buckets without all 4 Public Access Block flags risk accidental public data leaks.",
+                    current_monthly_usd=0.0,
+                    projected_monthly_usd=0.0,
+                    risk_level="high",
+                    reliability_note="Safe for internal/state buckets; verify website hosting before applying.",
+                    metadata={"bucket_name": bucket.name},
+                )
+            )
+        if not bucket.encrypted:
+            findings.append(
+                Finding(
+                    category="security_risk",
+                    severity="high",
+                    resource_id=bucket.name,
+                    environment=env_tag,
+                    title=f"S3 bucket {bucket.name} lacks default encryption",
+                    rationale="All S3 buckets should enforce AES256 or KMS encryption at rest.",
+                    current_monthly_usd=0.0,
+                    projected_monthly_usd=0.0,
+                    risk_level="high",
+                    reliability_note="Zero downtime when enabling default SSE-S3 encryption.",
+                    metadata={"bucket_name": bucket.name},
+                )
+            )
+        if not bucket.versioning_enabled:
+            findings.append(
+                Finding(
+                    category="reliability_risk",
+                    severity="medium",
+                    resource_id=bucket.name,
+                    environment=env_tag,
+                    title=f"S3 bucket {bucket.name} has versioning disabled",
+                    rationale="Versioning protects against accidental object deletion or overwrite.",
+                    current_monthly_usd=0.0,
+                    projected_monthly_usd=0.0,
+                    risk_level="low",
+                    reliability_note="Zero runtime impact; add a lifecycle policy to expire old versions.",
+                    metadata={"bucket_name": bucket.name},
+                )
+            )
+
+    # 5. Live Security Group Exposure Check
+    for sg in inventory.security_groups:
+        if sg.open_ssh_world:
+            findings.append(
+                Finding(
+                    category="security_risk",
+                    severity="high",
+                    resource_id=sg.group_id,
+                    environment="global",
+                    title=f"Security Group {sg.group_name} ({sg.group_id}) allows SSH from 0.0.0.0/0",
+                    rationale="World-open SSH port 22 exposes instances to automated brute-force attacks.",
+                    current_monthly_usd=0.0,
+                    projected_monthly_usd=0.0,
+                    risk_level="high",
+                    reliability_note="Replace 0.0.0.0/0 with your specific office/VPN CIDR or AWS SSM Session Manager.",
+                    metadata={"group_id": sg.group_id},
+                )
+            )
+
+    # 6. Live Account Budget Guardrail Check (only in live mode)
+    if inventory.mode == "live" and not inventory.budgets:
+        findings.append(
+            Finding(
+                category="cost_governance",
+                severity="high",
+                resource_id=inventory.account_id,
+                environment="global",
+                title="No AWS Cost Budget configured on account",
+                rationale="Without an AWS Budget, runaway cloud spend goes unnoticed until billing closes.",
+                current_monthly_usd=0.0,
+                projected_monthly_usd=0.0,
+                risk_level="high",
+                reliability_note="Deploy infrastructure/global/budgets to add free monthly budget alerts.",
+                metadata={},
+            )
+        )
 
     return findings

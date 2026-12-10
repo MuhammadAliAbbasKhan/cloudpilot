@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from engine.collectors import collect_demo_inventory, collect_live_inventory
@@ -13,17 +14,29 @@ from engine.recommenders import build_report
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="cloudpilot",
-        description="CloudPilot FinOps Engine: collect AWS telemetry, detect waste, recommend Terraform changes.",
+        description="CloudPilot FinOps Engine: collect real AWS telemetry, detect waste, recommend Terraform changes.",
     )
     parser.add_argument(
         "--mode",
-        choices=["demo", "live"],
-        default="demo",
-        help="Execution mode: 'demo' uses deterministic local telemetry ($0 cost); 'live' queries AWS.",
+        choices=["live", "demo"],
+        default="live",
+        help="Execution mode: 'live' queries your real AWS account (default); 'demo' is for offline unit tests.",
     )
-    parser.add_argument("--region", default="eu-north-1", help="Target AWS region")
-    parser.add_argument("--profile", default="cloudpilot", help="AWS CLI named profile (live mode)")
-    parser.add_argument("--role-arn", default=None, help="Read-only IAM Role ARN to assume (live mode)")
+    parser.add_argument(
+        "--region",
+        default=os.environ.get("AWS_DEFAULT_REGION", "eu-north-1"),
+        help="Target AWS region",
+    )
+    parser.add_argument(
+        "--profile",
+        default=os.environ.get("AWS_PROFILE", "cloudpilot"),
+        help="AWS CLI named profile (live mode)",
+    )
+    parser.add_argument(
+        "--role-arn",
+        default=os.environ.get("CLOUDPILOT_FINOPS_ROLE_ARN"),
+        help="Read-only IAM Role ARN to assume via STS (live mode)",
+    )
     parser.add_argument(
         "--output",
         default="dashboard/data/report.json",
@@ -51,11 +64,18 @@ def main(argv: list[str] | None = None) -> int:
     output_path.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
 
     print(
-        f"CloudPilot FinOps Report ({report.mode} | {report.region})\n"
+        f"CloudPilot FinOps Report ({report.mode.upper()} | Account {report.account_id} | {report.region})\n"
+        f"  Identity:          {report.identity_arn}\n"
         f"  Monthly Spend:     ${report.total_monthly_spend_usd:.2f}\n"
         f"  Potential Savings: ${report.potential_monthly_savings_usd:.2f}/mo "
         f"(${report.potential_annual_savings_usd:.2f}/yr, {report.savings_percentage}%)\n"
         f"  Health Score:      {report.health_score}/100\n"
+        f"  Resources:         S3={report.inventory_summary['s3_buckets']} "
+        f"DDB={report.inventory_summary['dynamodb_tables']} "
+        f"Budgets={report.inventory_summary['budgets']} "
+        f"VPC={report.inventory_summary['vpcs']} "
+        f"SG={report.inventory_summary['security_groups']} "
+        f"EC2={report.inventory_summary['ec2_instances']}\n"
         f"  Recommendations:   {len(report.recommendations)} | Drift: {len(report.drift_items)}\n"
         f"  Saved to:          {output_path}"
     )

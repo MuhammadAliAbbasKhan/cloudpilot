@@ -1,68 +1,188 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CloudPilot — FinOps & Infrastructure Autopilot</title>
+  <title>CloudPilot — Live AWS FinOps Control Plane</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"></div>
+
   <div class="container">
-    <header class="header">
-      <div>
-        <div class="eyebrow">CLOUDPILOT FINOPS CONTROL PLANE</div>
-        <h1>Infrastructure Cost, Drift &amp; Reliability Dashboard</h1>
+    <!-- Top Header -->
+    <header class="header glass">
+      <div class="brand-block">
+        <div class="status-pill" id="live-pill">
+          <span class="pulse-dot"></span>
+          <span id="mode-label">CONNECTING TO AWS...</span>
+        </div>
+        <h1>CloudPilot FinOps Control Plane</h1>
+        <p class="subtitle" id="identity-line">Loading live AWS account identity...</p>
       </div>
-      <div class="meta-badges" id="meta-badges">
-        <span class="badge">Loading telemetry...</span>
+
+      <div class="header-actions">
+        <div class="meta-stack">
+          <span class="meta-chip" id="chip-account">Account: --</span>
+          <span class="meta-chip" id="chip-region">Region: --</span>
+          <span class="meta-chip" id="chip-updated">Synced: --</span>
+        </div>
+        <div class="btn-row">
+          <button id="refresh-btn" class="btn btn-primary" title="Pull fresh live telemetry from AWS">
+            <svg class="icon-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            <span id="refresh-label">Sync Live AWS</span>
+          </button>
+          <button id="theme-toggle" class="btn btn-ghost" aria-label="Toggle Light and Dark mode">
+            <span id="theme-icon">☀️</span>
+            <span id="theme-text">Light</span>
+          </button>
+        </div>
       </div>
     </header>
 
-    <section class="kpi-grid" id="kpi-grid">
-      <div class="kpi-card">
-        <span class="kpi-label">Monthly Spend</span>
-        <span class="kpi-value" id="kpi-spend">--</span>
-        <span class="kpi-sub" id="kpi-inventory">--</span>
+    <!-- KPI Row -->
+    <section class="kpi-grid">
+      <article class="kpi-card glass animate-in" style="--delay: 0.04s">
+        <div class="kpi-head">
+          <span class="kpi-label">Live Monthly Spend</span>
+          <span class="kpi-icon blue">$</span>
+        </div>
+        <div class="kpi-value" id="kpi-spend">--</div>
+        <div class="kpi-sub" id="kpi-ce-status">AWS Cost Explorer &amp; Budgets</div>
+      </article>
+
+      <article class="kpi-card glass animate-in" style="--delay: 0.08s">
+        <div class="kpi-head">
+          <span class="kpi-label">Monthly Budget Cap</span>
+          <span class="kpi-icon emerald">🛡</span>
+        </div>
+        <div class="kpi-value" id="kpi-budget-limit">--</div>
+        <div class="kpi-sub" id="kpi-budget-sub">AWS Budgets Guardrail</div>
+      </article>
+
+      <article class="kpi-card glass animate-in" style="--delay: 0.12s">
+        <div class="kpi-head">
+          <span class="kpi-label">Optimization Opportunity</span>
+          <span class="kpi-icon amber">⚡</span>
+        </div>
+        <div class="kpi-value" id="kpi-savings">--</div>
+        <div class="kpi-sub" id="kpi-annual">Projected annual savings</div>
+      </article>
+
+      <article class="kpi-card glass animate-in" style="--delay: 0.16s">
+        <div class="kpi-head">
+          <span class="kpi-label">Live AWS Resources</span>
+          <span class="kpi-icon purple">☁</span>
+        </div>
+        <div class="kpi-value" id="kpi-total-res">--</div>
+        <div class="kpi-sub" id="kpi-inventory-sub">--</div>
+      </article>
+    </section>
+
+    <!-- Primary Charts Grid: Health Gauge + Budget Gauge + Daily Spend Area Chart -->
+    <section class="charts-top-grid">
+      <div class="panel glass animate-in" style="--delay: 0.2s">
+        <div class="panel-header">
+          <h2>FinOps &amp; Security Health</h2>
+          <span class="tag" id="health-grade">--</span>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="radial-gauge" viewBox="0 0 180 180" aria-label="FinOps Health Score Gauge">
+            <defs>
+              <linearGradient id="healthGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="50%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#34d399" />
+              </linearGradient>
+            </defs>
+            <circle class="gauge-track" cx="90" cy="90" r="72" />
+            <circle class="gauge-progress" id="health-ring" cx="90" cy="90" r="72" />
+          </svg>
+          <div class="gauge-center">
+            <div class="gauge-num" id="gauge-score">0</div>
+            <div class="gauge-caption">/ 100 SCORE</div>
+          </div>
+        </div>
+        <p class="panel-footnote" id="health-note">Evaluating live AWS security &amp; cost controls...</p>
       </div>
-      <div class="kpi-card accent-green">
-        <span class="kpi-label">Potential Monthly Savings</span>
-        <span class="kpi-value" id="kpi-savings">--</span>
-        <span class="kpi-sub" id="kpi-savings-pct">--</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Annualized Savings</span>
-        <span class="kpi-value" id="kpi-annual">--</span>
-        <span class="kpi-sub">12-month projected impact</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">FinOps Health Score</span>
-        <span class="kpi-value" id="kpi-health">--</span>
-        <span class="kpi-sub" id="kpi-drift">--</span>
+
+      <div class="panel glass animate-in" style="--delay: 0.24s">
+        <div class="panel-header">
+          <h2>14-Day Real AWS Daily Spend</h2>
+          <span class="tag" id="ce-badge">Cost Explorer</span>
+        </div>
+        <div class="line-chart-wrap" id="daily-spend-chart"></div>
       </div>
     </section>
 
-    <section class="panel-grid">
-      <div class="panel">
+    <!-- Secondary Charts Grid: Donut Distribution + 6-Pillar Posture + Budget Meter -->
+    <section class="charts-mid-grid">
+      <div class="panel glass animate-in" style="--delay: 0.28s">
         <div class="panel-header">
-          <h2>Savings Breakdown by Category</h2>
+          <h2>Live AWS Resource Distribution</h2>
+          <span class="tag">By Service</span>
         </div>
-        <div id="category-bars" class="bar-list"></div>
+        <div class="donut-layout">
+          <div class="donut-wrap" id="service-donut"></div>
+          <div class="donut-legend" id="service-legend"></div>
+        </div>
       </div>
 
-      <div class="panel">
+      <div class="panel glass animate-in" style="--delay: 0.32s">
         <div class="panel-header">
-          <h2>Infrastructure Drift Detection</h2>
+          <h2>6-Pillar FinOps &amp; Security Posture</h2>
+          <span class="tag">Real-Time Audit</span>
+        </div>
+        <div class="posture-list" id="posture-bars"></div>
+      </div>
+    </section>
+
+    <!-- Budget Guardrail Meter + Drift Panel -->
+    <section class="charts-mid-grid">
+      <div class="panel glass animate-in" style="--delay: 0.36s">
+        <div class="panel-header">
+          <h2>AWS Budgets Guardrail Monitor</h2>
+          <span class="tag">50% / 80% / 100% Alerts</span>
+        </div>
+        <div id="budget-monitor"></div>
+      </div>
+
+      <div class="panel glass animate-in" style="--delay: 0.4s">
+        <div class="panel-header">
+          <h2>Infrastructure Drift Status</h2>
+          <span class="tag" id="drift-tag">Terraform State</span>
         </div>
         <div id="drift-list" class="drift-list"></div>
       </div>
     </section>
 
-    <section class="panel">
+    <!-- Live AWS Resource Explorer -->
+    <section class="panel glass animate-in" style="--delay: 0.44s">
       <div class="panel-header controls-row">
-        <h2>Terraform Optimization &amp; Security Recommendations</h2>
+        <h2>Live AWS Resource Explorer</h2>
+        <div class="tabs" id="resource-tabs" role="tablist">
+          <button class="tab active" data-tab="s3_buckets">S3 Buckets</button>
+          <button class="tab" data-tab="dynamodb_tables">DynamoDB</button>
+          <button class="tab" data-tab="budgets">Budgets</button>
+          <button class="tab" data-tab="iam">IAM</button>
+          <button class="tab" data-tab="network">VPC &amp; SGs</button>
+          <button class="tab" data-tab="compute">EC2 / EBS / EIP</button>
+        </div>
+      </div>
+      <div id="resource-table-wrap" class="resource-wrap"></div>
+    </section>
+
+    <!-- Recommendations & Patches -->
+    <section class="panel glass animate-in" style="--delay: 0.48s">
+      <div class="panel-header controls-row">
+        <h2>FinOps &amp; Security Recommendations</h2>
         <div class="filters">
           <select id="filter-env" aria-label="Filter by environment">
             <option value="all">All Environments</option>
+            <option value="global">global</option>
             <option value="lab">lab</option>
             <option value="staging">staging</option>
             <option value="prod">prod</option>
@@ -79,6 +199,7 @@
     </section>
   </div>
 
+  <div id="tooltip" class="chart-tooltip" role="status" aria-hidden="true"></div>
   <script src="app.js"></script>
 </body>
 </html>

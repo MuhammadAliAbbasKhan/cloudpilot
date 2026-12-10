@@ -11,8 +11,7 @@ echo "==> 3. Running Python FinOps test suites..."
 python3 -m unittest discover -s engine/tests -v
 python3 -m unittest discover -s tests -t . -v
 
-echo "==> 4. Running Experiment 001 & generating dashboard report..."
+echo "==> 4. Running Experiment 001..."
 python3 experiments/run_experiment.py
-python3 -m engine --mode demo --output dashboard/data/report.json
 
 echo "==> All CloudPilot checks completed successfully."

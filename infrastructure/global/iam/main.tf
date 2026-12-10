@@ -30,6 +30,7 @@ data "aws_iam_policy_document" "finops_readonly" {
       "ce:GetCostForecast",
       "ce:GetRightsizingRecommendation",
       "budgets:ViewBudget",
+      "budgets:DescribeBudgets",
     ]
     resources = ["*"]
   }
@@ -53,7 +54,22 @@ data "aws_iam_policy_document" "finops_readonly" {
       "ec2:DescribeVolumes",
       "ec2:DescribeAddresses",
       "ec2:DescribeSnapshots",
+      "ec2:DescribeVpcs",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeSecurityGroups",
       "rds:DescribeDBInstances",
+      "s3:ListAllMyBuckets",
+      "s3:GetBucketLocation",
+      "s3:GetBucketVersioning",
+      "s3:GetEncryptionConfiguration",
+      "s3:GetBucketPublicAccessBlock",
+      "s3:GetBucketTagging",
+      "dynamodb:ListTables",
+      "dynamodb:DescribeTable",
+      "dynamodb:ListTagsOfResource",
+      "iam:ListRoles",
+      "iam:ListPolicies",
+      "iam:ListUsers",
       "tag:GetResources",
     ]
     resources = ["*"]
