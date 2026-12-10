@@ -1,0 +1,5 @@
+# Core engine runs on Python stdlib in demo/offline mode.
+# Install boto3 when running live AWS collection:
+boto3>=1.35.0
+pytest>=8.0.0
+ruff>=0.6.0
