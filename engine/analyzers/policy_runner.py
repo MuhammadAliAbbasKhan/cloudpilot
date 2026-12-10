@@ -59,13 +59,8 @@ def run_policy_and_drift_audit(
 
     lab_dir = INFRA_DIR / "environments" / "lab"
     if check_live_drift and (lab_dir / ".terraform").exists():
-        import os
-
-        old_profile = os.environ.get("AWS_PROFILE")
         try:
-            if profile:
-                os.environ["AWS_PROFILE"] = profile
-            detected = detect_terraform_drift(lab_dir, environment="lab")
+            detected = detect_terraform_drift(lab_dir, environment="lab", profile=profile)
             drift_items = [asdict(d) for d in detected]
             if drift_items:
                 drift_status = "drift_detected"
@@ -76,11 +71,6 @@ def run_policy_and_drift_audit(
         except Exception as exc:  # noqa: BLE001
             drift_status = "error"
             drift_message = str(exc)
-        finally:
-            if old_profile is None:
-                os.environ.pop("AWS_PROFILE", None)
-            else:
-                os.environ["AWS_PROFILE"] = old_profile
     elif check_live_drift:
         drift_status = "not_initialized"
         drift_message = "Run `terraform init -backend-config=backend.hcl` in infrastructure/environments/lab to enable live drift checks."

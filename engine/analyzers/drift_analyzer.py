@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -40,13 +41,22 @@ def parse_terraform_plan_output(environment: str, plan_output: str) -> list[Drif
     return items
 
 
-def detect_terraform_drift(tf_dir: str | Path, environment: str) -> list[DriftItem]:
+def detect_terraform_drift(
+    tf_dir: str | Path,
+    environment: str,
+    profile: str | None = None,
+) -> list[DriftItem]:
     """Run read-only `terraform plan -detailed-exitcode` and return any drift items.
 
     Exit code 0 = no drift; 2 = drift detected; 1 = error.
     """
+    env = os.environ.copy()
+    if profile:
+        env["AWS_PROFILE"] = profile
+
     proc = subprocess.run(
         ["terraform", f"-chdir={tf_dir}", "plan", "-detailed-exitcode", "-no-color", "-input=false"],
+        env=env,
         capture_output=True,
         text=True,
         check=False,

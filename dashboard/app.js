@@ -75,6 +75,27 @@ function showToast(message, isError = false) {
   }, 3400);
 }
 
+async function copyToClipboard(text, successMsg) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast(successMsg);
+  } catch {
+    showToast("Unable to access clipboard automatically — select and copy manually.", true);
+  }
+}
+
 function animateNumber(el, target, formatter, duration = 800) {
   const start = performance.now();
   function tick(now) {
@@ -752,9 +773,8 @@ function renderRecommendations() {
     .join("");
 
   container.querySelectorAll(".copy-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(btn.getAttribute("data-patch") || "");
-      showToast("Terraform patch copied to clipboard.");
+    btn.addEventListener("click", () => {
+      copyToClipboard(btn.getAttribute("data-patch") || "", "Terraform patch copied to clipboard.");
     });
   });
 }
@@ -1114,9 +1134,8 @@ function renderRemediationPlan(data) {
     .join("");
 
   container.querySelectorAll("[data-rem-cmd]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(btn.getAttribute("data-rem-cmd") || "");
-      showToast("Dry-run remediation command copied.");
+    btn.addEventListener("click", () => {
+      copyToClipboard(btn.getAttribute("data-rem-cmd") || "", "Dry-run remediation command copied.");
     });
   });
 }
@@ -1302,9 +1321,8 @@ async function init() {
   ["sim-instance", "sim-count", "sim-nat", "sim-ebs", "sim-region", "sim-schedule", "sim-gp3", "sim-rightsize"].forEach(
     (id) => document.getElementById(id).addEventListener("input", updateSimulator)
   );
-  document.getElementById("sim-copy-btn").addEventListener("click", async () => {
-    await navigator.clipboard.writeText(document.getElementById("sim-hcl").textContent || "");
-    showToast("Simulated Terraform HCL copied to clipboard.");
+  document.getElementById("sim-copy-btn").addEventListener("click", () => {
+    copyToClipboard(document.getElementById("sim-hcl").textContent || "", "Simulated Terraform HCL copied to clipboard.");
   });
 
   // Header & modal listeners

@@ -107,6 +107,10 @@ class ReusableThreadingTCPServer(socketserver.ThreadingTCPServer):
 
 
 class CloudPilotHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("directory", str(DASHBOARD_DIR))
+        super().__init__(*args, **kwargs)
+
     def _send_json(self, status: int, data: Any) -> None:
         payload = json.dumps(data).encode("utf-8")
         self.send_response(status)

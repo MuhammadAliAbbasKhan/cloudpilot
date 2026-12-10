@@ -1,59 +1,61 @@
 # CloudPilot
 
-**Intelligent Cloud Infrastructure & FinOps Autopilot**
+**Multi-Account AWS Infrastructure, FinOps & GreenOps Control Plane**
 
-CloudPilot is a production-style platform that combines **Terraform**, **AWS**, **Policy-as-Code**, **GitHub Actions**, and a **Python FinOps Engine** to provision modular cloud infrastructure, detect waste and drift, enforce security guardrails, and recommend reliability-safe cost optimizations — surfaced through an interactive FinOps dashboard.
+CloudPilot combines **Terraform**, **AWS**, **Policy-as-Code (OPA Rego + static guardrails)**, **GitHub Actions CI/CD**, a **zero-dependency Python FinOps & GreenOps Engine**, and an **interactive Light/Dark Mode Dashboard** to provision modular cloud infrastructure, sweep all enabled AWS regions for zombie waste and security risks, enforce reliability-safe cost optimizations, and generate copyable Terraform patches.
 
-> Built as a real-world FinOps + Platform Engineering project (2026 standards)
-
----
-
-## Architecture Overview
-
-- **Terraform (`infrastructure/`)** → Modular AWS Control Plane (`vpc`, `security`, `network`, `compute`, `monitoring`, `cost`), remote state (S3 + DynamoDB), budgets, and least-privilege IAM.
-- **Python FinOps Engine (`engine/`)** → Collects telemetry (live AWS STS read-only role or zero-cost `demo` mode), analyzes idle/oversized compute, storage waste, unused Elastic IPs, tagging, IMDSv2, and Terraform drift, and emits actionable Terraform patches.
-- **Policy-as-Code (`infrastructure/policy/`)** → OPA Rego (`finops_security.rego`) + static Python guardrail verifier (`check_policies.py`).
-- **CI/CD (`.github/workflows/`)** → Automated `terraform fmt`/`validate`, Policy-as-Code enforcement, Python test suite, and scheduled daily read-only FinOps audits.
-- **Experiments (`experiments/` & `docs/experiments/`)** → Reproducible before/after benchmarks quantifying cost vs. reliability trade-offs.
-- **Dashboard (`dashboard/`)** → Zero-dependency interactive FinOps web UI visualizing spend, savings, drift, health score, and copyable Terraform diffs.
+> Built as a real-world FinOps + GreenOps + Platform Engineering platform (2026 standards)
 
 ---
 
-## Completed Phases (0 → 5)
+## Key Capabilities
 
-- [x] **Phase 0 – Cloud Foundation & Guardrails:** Remote state (`S3 + DynamoDB`), AWS Budgets (`50%` / `80%` actual + `100%` forecasted), least-privilege read-only FinOps IAM role, `lab` smoke test, Architecture Overview & ADR-0001.
-- [x] **Phase 1 – Reusable Terraform Modules:** `vpc`, `security`, `network`, `compute`, `monitoring`, and `cost` modules composed across `lab`, `staging`, and `prod`.
-- [x] **Phase 2 – Python FinOps Intelligence Engine:** Typed models, `eu-north-1` pricing catalog, live STS & demo collectors, waste/security/drift analyzers, Terraform recommender, CLI, and unit/integration/E2E tests.
-- [x] **Phase 3 – Policy-as-Code & CI/CD:** OPA Rego policies, static Terraform scanner, PR CI workflow, and scheduled daily OIDC FinOps audit workflow.
-- [x] **Phase 4 – Experiments, Runbooks & Ops Scripts:** Reproducible Experiment 001 (`-32.4%` monthly spend, `+71` health score gain, `0%` prod reliability impact), cost-spike runbook, and setup/audit/cleanup scripts.
-- [x] **Phase 5 – Interactive FinOps Dashboard:** Filterable dark-mode web dashboard with live KPIs, category savings breakdown, drift panel, and one-click Terraform patch copy.
+- **Multi-Account Plug-and-Play ("Connect AWS Account" Modal):** Auto-discovers local `~/.aws` CLI profiles, auto-detects and assumes `cloudpilot-finops-engine-role` (1-hour read-only STS credentials), or accepts in-memory temporary session keys — with **zero hardcoded account IDs or secrets in Git**.
+- **Parallel Multi-Region Zombie Scanner (`--all-regions`):** Sweeps every enabled AWS region concurrently (`ThreadPoolExecutor`) to catch forgotten EC2 instances, orphaned EBS volumes, idle Elastic IPs, and world-open (`0.0.0.0/0:22`) Security Groups.
+- **Reliability-Constrained FinOps & Terraform Patch Generator:** Evaluates 7-day average & p95 CPU peaks, protects production workloads from aggressive rightsizing (`p95 >= 35%`), and emits declarative Terraform HCL diffs instead of drift-inducing console edits.
+- **GreenOps Carbon Intensity Tracker & Interactive "What-If" Simulator:** Models monthly/annual USD savings, grid carbon footprint (`kg CO2e/yr`), and ready-to-apply Terraform HCL live across AWS regions (`eu-north-1` Stockholm 98% clean grid vs. higher-carbon regions).
+- **Live Policy-as-Code & Terraform Drift Runner (`POST /api/audit`):** Executes static security/FinOps rules, `terraform fmt -check`, and live `terraform plan -detailed-exitcode` directly from the dashboard.
+- **SQLite Historical Scan Trends (`dashboard/data/history.db`):** Tracks Health Score, spend, and resource count across scans over time.
+- **Tag Compliance Matrix & Safe Dry-Run Remediation:** Audits `Project`, `Environment`, `ManagedBy`, `Purpose`, and `CostCenter` tags and generates snapshot-first `--dry-run` cleanup commands with rollback steps.
+- **Slack & Discord Webhook Dispatcher:** Previews and dispatches formatted FinOps & security alert cards straight from the UI.
 
 ---
 
-## Quickstart
+## Quickstart (For Any AWS Account)
 
-### 1. Run Full Verification (Terraform + Policy-as-Code + Tests + Experiment)
+### 1. Clone & Verify Everything Offline (Zero AWS Cost)
 ```bash
+git clone https://github.com/MuhammadAliAbbasKhan/cloudpilot.git
+cd cloudpilot
 ./scripts/setup/bootstrap.sh
 ```
 
-### 2. Run the FinOps Engine
+### 2. Configure Your AWS CLI Profile
 ```bash
-# Zero-cost demo telemetry
-python3 -m engine --mode demo --output dashboard/data/report.json
-
-# Live AWS telemetry using the least-privilege read-only role
-export AWS_PROFILE=cloudpilot
-python3 -m engine --mode live \
-  --region eu-north-1 \
-  --role-arn arn:aws:iam::<ACCOUNT_ID>:role/cloudpilot-finops-engine-role \
-  --output dashboard/data/report.json
+aws configure --profile cloudpilot
+aws sts get-caller-identity --profile cloudpilot
 ```
 
-### 3. Launch the FinOps Dashboard
+### 3. (Optional) Deploy CloudPilot's Guardrails on Your Account
+All Terraform stacks resolve your Account ID dynamically via `data "aws_caller_identity"`:
+- `infrastructure/global/state` → encrypted, versioned, private S3 state bucket + DynamoDB lock table
+- `infrastructure/global/budgets` → monthly cost alerts at `50%` actual, `80%` actual, `100%` forecasted (copy `terraform.tfvars.example` → `terraform.tfvars`)
+- `infrastructure/global/iam` → least-privilege read-only `cloudpilot-finops-engine-role`
+
+### 4. Launch the Live Multi-Account Dashboard
 ```bash
 python3 dashboard/serve.py
 # Open http://127.0.0.1:8080
+```
+Click **🔗 Connect AWS** in the header to pick your profile/region (or enter temporary STS keys), toggle **Scan All Regions**, run **Live Policy & Drift Audit**, explore the **What-If Simulator**, and export a Markdown Executive Report.
+
+### CLI Usage
+```bash
+# Scan your primary region live
+python3 -m engine --mode live --profile cloudpilot --region eu-north-1 --output dashboard/data/report.json
+
+# Sweep ALL enabled AWS regions in parallel for zombie resources
+python3 -m engine --mode live --profile cloudpilot --region eu-north-1 --all-regions --output dashboard/data/report.json
 ```
 
 ---
@@ -63,27 +65,36 @@ python3 dashboard/serve.py
 ```text
 cloudpilot/
 ├── infrastructure/
-│   ├── global/              # Live AWS state, budgets, least-privilege IAM
-│   ├── modules/             # vpc, security, network, compute, monitoring, cost
-│   ├── environments/        # lab, staging, prod
-│   └── policy/              # OPA Rego + static Terraform guardrail scanner
+│   ├── global/              # Account-wide remote state, budgets, least-privilege IAM
+│   ├── modules/             # Reusable modules: vpc, security, network, compute, monitoring, cost
+│   ├── environments/        # Isolated stacks: lab, staging, prod
+│   └── policy/              # OPA Rego (finops_security.rego) + static Python policy scanner
 ├── engine/
-│   ├── models/              # Typed dataclasses for inventory & reports
-│   ├── collectors/          # Live AWS STS read-only + demo collectors
-│   ├── analyzers/           # Waste, reliability, security, tagging, drift
-│   ├── recommenders/        # Savings math, health score, Terraform patches
-│   ├── utils/               # eu-north-1 pricing & rightsizing ladder
-│   └── tests/               # Engine unit tests
-├── dashboard/               # Interactive HTML/CSS/JS FinOps UI + local server
-├── experiments/             # Reproducible FinOps benchmark harness & JSON results
-├── docs/                    # Architecture, ADRs, experiments, incident runbooks
-├── scripts/                 # setup, cost audit, safe lab cleanup scripts
-├── tests/                   # unit, integration, and e2e test suites
-└── .github/workflows/       # PR CI and scheduled daily FinOps audit
+│   ├── models/              # Typed dataclasses for AWS inventory & FinOps reports
+│   ├── collectors/          # Multi-region parallel AWS CLI v2 + STS read-only collector
+│   ├── analyzers/           # Waste, security, drift, tag compliance, dry-run remediation, policy runner
+│   ├── recommenders/        # Savings math, health & 6-pillar posture scores, Terraform HCL patches
+│   ├── utils/               # Pricing ladder, GreenOps carbon data, SQLite history, Slack/Discord notifier
+│   └── tests/               # Core engine unit tests
+├── dashboard/               # Mobile-responsive Light/Dark UI, SVG charts, Connect modal, What-If simulator
+├── experiments/             # Reproducible EXP-001 FinOps benchmark harness & JSON results
+├── docs/                    # Architecture overview, ADR-0001, Experiment 001 report, incident runbook
+├── scripts/                 # bootstrap.sh, run_finops_audit.sh, destroy_lab.sh
+├── tests/                   # unit, integration, and dashboard server/UI E2E tests (17 tests)
+└── .github/workflows/       # PR CI (Terraform + Policy + Python tests) & scheduled daily FinOps audit
 ```
+
+---
+
+## Verification & Quality Gates
+
+- **Terraform:** `terraform fmt -check -recursive` + `terraform validate` across all 6 global/environment stacks
+- **Policy-as-Code:** OPA Rego + `check_policies.py` enforcing IMDSv2, encrypted `gp3`, zero `0.0.0.0/0:22` SSH, and zero hardcoded AWS keys
+- **Automated Tests:** 17 passing unit, integration, CLI E2E, and Dashboard HTTP/DOM-contract tests
+- **Git Hygiene:** `.tfstate`, `.tfvars`, `backend.hcl`, `dashboard/data/*.json`, and `dashboard/data/*.db` strictly gitignored
 
 ---
 
 ## Author
 
-Built as a senior-level Cloud / DevOps / FinOps portfolio & research project.
+Built by **Muhammad Ali Abbas Khan** as a senior-level Cloud / DevOps / FinOps & GreenOps engineering platform.
