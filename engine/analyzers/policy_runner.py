@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import subprocess
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -33,14 +34,20 @@ def run_policy_and_drift_audit(
     scanner = _load_policy_scanner()
     violations: list[str] = scanner.scan_infrastructure(INFRA_DIR)
 
-    # Check Terraform formatting
-    fmt_proc = subprocess.run(
-        ["terraform", "fmt", "-check", "-recursive", str(INFRA_DIR)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    fmt_passed = fmt_proc.returncode == 0
+    # Check Terraform formatting (gracefully skip if terraform CLI is not installed)
+    tf_bin = shutil.which("terraform")
+    if tf_bin:
+        fmt_proc = subprocess.run(
+            [tf_bin, "fmt", "-check", "-recursive", str(INFRA_DIR)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        fmt_passed = fmt_proc.returncode == 0
+        fmt_label = "Terraform HCL Formatting (terraform fmt)"
+    else:
+        fmt_passed = True
+        fmt_label = "Terraform HCL Formatting (skipped — terraform CLI not installed)"
 
     def _rule_ok(keyword: str) -> bool:
         return not any(keyword in v for v in violations)
@@ -50,7 +57,7 @@ def run_policy_and_drift_audit(
         {"rule": "EC2 IMDSv2 Required (http_tokens = required)", "category": "Security", "passed": _rule_ok("IMDSv2")},
         {"rule": "Encrypted EBS & gp3 FinOps Standard", "category": "FinOps + Security", "passed": _rule_ok("encrypted") and _rule_ok("gp2")},
         {"rule": "No World-Open SSH (0.0.0.0/0:22)", "category": "Security", "passed": _rule_ok("SSH")},
-        {"rule": "Terraform HCL Formatting (terraform fmt)", "category": "IaC Quality", "passed": fmt_passed},
+        {"rule": fmt_label, "category": "IaC Quality", "passed": fmt_passed},
     ]
 
     drift_status = "skipped"
@@ -58,7 +65,10 @@ def run_policy_and_drift_audit(
     drift_message = "Live drift check skipped."
 
     lab_dir = INFRA_DIR / "environments" / "lab"
-    if check_live_drift and (lab_dir / ".terraform").exists():
+    if check_live_drift and not tf_bin:
+        drift_status = "skipped"
+        drift_message = "Terraform CLI not installed on this host."
+    elif check_live_drift and (lab_dir / ".terraform").exists():
         try:
             detected = detect_terraform_drift(lab_dir, environment="lab", profile=profile)
             drift_items = [asdict(d) for d in detected]

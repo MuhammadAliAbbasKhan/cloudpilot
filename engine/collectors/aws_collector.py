@@ -9,6 +9,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -52,6 +53,8 @@ def _run_aws_json(
 
 def list_aws_profiles() -> list[str]:
     """Discover all AWS CLI profiles configured on the user's machine."""
+    if not shutil.which("aws"):
+        return []
     proc = subprocess.run(
         ["aws", "configure", "list-profiles"],
         capture_output=True,
