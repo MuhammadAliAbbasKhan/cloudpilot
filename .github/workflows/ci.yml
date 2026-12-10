@@ -1,0 +1,74 @@
+name: CloudPilot CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-checks:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Check Terraform formatting
+        run: terraform fmt -check -recursive infrastructure/
+
+      - name: Validate global and environment stacks
+        run: |
+          for dir in \
+            infrastructure/global/state \
+            infrastructure/global/budgets \
+            infrastructure/global/iam \
+            infrastructure/environments/lab \
+            infrastructure/environments/staging \
+            infrastructure/environments/prod; do
+            echo "Validating $dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+
+  policy-as-code:
+    name: Policy-as-Code Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run CloudPilot static FinOps & Security policy scanner
+        run: python3 infrastructure/policy/check_policies.py
+
+  python-engine-tests:
+    name: Python FinOps Engine Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit, integration, and end-to-end tests
+        run: |
+          python3 -m unittest discover -s engine/tests -v
+          python3 -m unittest discover -s tests -t . -v
+
+      - name: Generate FinOps demo report artifact
+        run: python3 -m engine --mode demo --output dashboard/data/report.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: finops-demo-report
+          path: dashboard/data/report.json

@@ -1,0 +1,46 @@
+name: Scheduled FinOps Audit
+
+on:
+  schedule:
+    # Run every day at 07:00 UTC
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  finops-audit:
+    name: Read-Only FinOps Waste & Drift Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install boto3 for live AWS telemetry
+        if: ${{ vars.CLOUDPILOT_FINOPS_ROLE_ARN != '' }}
+        run: pip install boto3
+
+      - name: Configure AWS credentials via OIDC (Read-Only Role)
+        if: ${{ vars.CLOUDPILOT_FINOPS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.CLOUDPILOT_FINOPS_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Run FinOps Engine
+        run: |
+          if [ -n "${{ vars.CLOUDPILOT_FINOPS_ROLE_ARN }}" ]; then
+            python3 -m engine --mode live --region eu-north-1 --output dashboard/data/report.json
+          else
+            python3 -m engine --mode demo --region eu-north-1 --output dashboard/data/report.json
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daily-finops-audit
+          path: dashboard/data/report.json
