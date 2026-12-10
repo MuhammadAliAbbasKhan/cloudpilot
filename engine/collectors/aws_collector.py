@@ -49,14 +49,55 @@ def _run_aws_json(
     return json.loads(stdout), None
 
 
-def _build_aws_env(region: str, profile: str | None, role_arn: str | None) -> dict[str, str]:
-    """Build subprocess environment, optionally assuming the least-privilege read-only IAM role."""
+def list_aws_profiles() -> list[str]:
+    """Discover all AWS CLI profiles configured on the user's machine."""
+    proc = subprocess.run(
+        ["aws", "configure", "list-profiles"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
+def _build_aws_env(
+    region: str,
+    profile: str | None,
+    role_arn: str | None,
+    auto_assume_role: bool = True,
+    access_key_id: str | None = None,
+    secret_access_key: str | None = None,
+    session_token: str | None = None,
+) -> dict[str, str]:
+    """Build subprocess environment from profile or in-memory session keys, assuming read-only role if available."""
     env = os.environ.copy()
     env["AWS_DEFAULT_REGION"] = region
-    if profile:
-        env["AWS_PROFILE"] = profile
 
-    if not role_arn:
+    if access_key_id and secret_access_key:
+        env.pop("AWS_PROFILE", None)
+        env["AWS_ACCESS_KEY_ID"] = access_key_id
+        env["AWS_SECRET_ACCESS_KEY"] = secret_access_key
+        if session_token:
+            env["AWS_SESSION_TOKEN"] = session_token
+        else:
+            env.pop("AWS_SESSION_TOKEN", None)
+    elif profile:
+        env["AWS_PROFILE"] = profile
+        env.pop("AWS_ACCESS_KEY_ID", None)
+        env.pop("AWS_SECRET_ACCESS_KEY", None)
+        env.pop("AWS_SESSION_TOKEN", None)
+
+    target_role_arn = (role_arn or "").strip() or None
+    explicit_role = bool(target_role_arn)
+
+    if not target_role_arn and auto_assume_role:
+        ident, err = _run_aws_json(["sts", "get-caller-identity"], env=env, ignore_errors=True)
+        if not err and ident and ident.get("Account"):
+            target_role_arn = f"arn:aws:iam::{ident['Account']}:role/cloudpilot-finops-engine-role"
+
+    if not target_role_arn:
         return env
 
     assumed, err = _run_aws_json(
@@ -64,16 +105,20 @@ def _build_aws_env(region: str, profile: str | None, role_arn: str | None) -> di
             "sts",
             "assume-role",
             "--role-arn",
-            role_arn,
+            target_role_arn,
             "--role-session-name",
             "cloudpilot-live-finops",
             "--duration-seconds",
             "3600",
         ],
         env=env,
+        ignore_errors=not explicit_role,
     )
     if err or not assumed:
-        raise RuntimeError(f"Failed to assume role {role_arn}: {err}")
+        if explicit_role:
+            raise RuntimeError(f"Failed to assume role {target_role_arn}: {err}")
+        # Graceful fallback for brand-new accounts that haven't deployed global/iam yet
+        return env
 
     creds = assumed["Credentials"]
     role_env = os.environ.copy()
@@ -361,11 +406,23 @@ def _collect_cost_explorer(
 
 def collect_live_inventory(
     region: str = "eu-north-1",
-    profile: str | None = "cloudpilot",
+    profile: str | None = None,
     role_arn: str | None = None,
+    auto_assume_role: bool = True,
+    access_key_id: str | None = None,
+    secret_access_key: str | None = None,
+    session_token: str | None = None,
 ) -> CloudInventory:
-    """Collect 100% live AWS telemetry across services using the CloudPilot read-only role."""
-    env = _build_aws_env(region=region, profile=profile, role_arn=role_arn)
+    """Collect 100% live AWS telemetry across services for ANY connected AWS account."""
+    env = _build_aws_env(
+        region=region,
+        profile=profile,
+        role_arn=role_arn,
+        auto_assume_role=auto_assume_role,
+        access_key_id=access_key_id,
+        secret_access_key=secret_access_key,
+        session_token=session_token,
+    )
     identity, err = _run_aws_json(["sts", "get-caller-identity"], env=env)
     if err or not identity:
         raise RuntimeError(f"Failed AWS STS get-caller-identity: {err}")
@@ -473,7 +530,7 @@ def collect_live_inventory(
 
 
 def collect_demo_inventory(
-    account_id: str = "579888123281",
+    account_id: str = "000000000000",
     region: str = "eu-north-1",
 ) -> CloudInventory:
     """Offline synthetic fixture used strictly for deterministic unit tests and EXP-001 benchmarks."""

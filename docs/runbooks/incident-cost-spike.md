@@ -12,7 +12,7 @@ export AWS_PROFILE=cloudpilot
 aws sts get-caller-identity
 python3 -m engine --mode live \
   --region eu-north-1 \
-  --role-arn arn:aws:iam::579888123281:role/cloudpilot-finops-engine-role \
+  --role-arn arn:aws:iam::<ACCOUNT_ID>:role/cloudpilot-finops-engine-role \
   --output dashboard/data/report.json
 ```
 

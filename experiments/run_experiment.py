@@ -20,7 +20,7 @@ from engine.utils.pricing import ebs_monthly_cost, ec2_monthly_cost
 def build_optimized_inventory() -> CloudInventory:
     """Simulated state after applying CloudPilot's safe Terraform recommendations."""
     return CloudInventory(
-        account_id="579888123281",
+        account_id="000000000000",
         region="eu-north-1",
         mode="experiment-after",
         ec2_instances=[

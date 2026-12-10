@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CloudPilot — Live AWS FinOps Control Plane</title>
+  <title>CloudPilot — Multi-Account AWS FinOps &amp; GreenOps Control Plane</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -17,8 +17,8 @@
           <span class="pulse-dot"></span>
           <span id="mode-label">CONNECTING TO AWS...</span>
         </div>
-        <h1>CloudPilot FinOps Control Plane</h1>
-        <p class="subtitle" id="identity-line">Loading live AWS account identity...</p>
+        <h1>CloudPilot FinOps &amp; GreenOps</h1>
+        <p class="subtitle" id="identity-line">Ready to inspect any AWS account...</p>
       </div>
 
       <div class="header-actions">
@@ -28,16 +28,24 @@
           <span class="meta-chip" id="chip-updated">Synced: --</span>
         </div>
         <div class="btn-row">
+          <button id="open-connect-btn" class="btn btn-accent" title="Connect or switch AWS account">
+            <span>🔗</span>
+            <span>Connect AWS</span>
+          </button>
           <button id="refresh-btn" class="btn btn-primary" title="Pull fresh live telemetry from AWS">
-            <svg class="icon-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <svg class="icon-spin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <polyline points="21 3 21 9 15 9" />
             </svg>
-            <span id="refresh-label">Sync Live AWS</span>
+            <span id="refresh-label">Sync Live</span>
+          </button>
+          <button id="export-btn" class="btn btn-ghost" title="Download Markdown Executive Report">
+            <span>⬇</span>
+            <span class="hide-xs">Export</span>
           </button>
           <button id="theme-toggle" class="btn btn-ghost" aria-label="Toggle Light and Dark mode">
             <span id="theme-icon">☀️</span>
-            <span id="theme-text">Light</span>
+            <span id="theme-text" class="hide-xs">Light</span>
           </button>
         </div>
       </div>
@@ -82,7 +90,7 @@
       </article>
     </section>
 
-    <!-- Primary Charts Grid: Health Gauge + Budget Gauge + Daily Spend Area Chart -->
+    <!-- Primary Charts: Health Gauge + 14-Day Daily Spend -->
     <section class="charts-top-grid">
       <div class="panel glass animate-in" style="--delay: 0.2s">
         <div class="panel-header">
@@ -118,7 +126,7 @@
       </div>
     </section>
 
-    <!-- Secondary Charts Grid: Donut Distribution + 6-Pillar Posture + Budget Meter -->
+    <!-- Secondary Charts: Service Donut + 6-Pillar Posture -->
     <section class="charts-mid-grid">
       <div class="panel glass animate-in" style="--delay: 0.28s">
         <div class="panel-header">
@@ -140,27 +148,145 @@
       </div>
     </section>
 
-    <!-- Budget Guardrail Meter + Drift Panel -->
-    <section class="charts-mid-grid">
+    <!-- Triple Row: Budget Monitor + GreenOps Carbon + Drift Status -->
+    <section class="charts-tri-grid">
       <div class="panel glass animate-in" style="--delay: 0.36s">
         <div class="panel-header">
-          <h2>AWS Budgets Guardrail Monitor</h2>
-          <span class="tag">50% / 80% / 100% Alerts</span>
+          <h2>AWS Budgets Guardrail</h2>
+          <span class="tag">50 / 80 / 100%</span>
         </div>
         <div id="budget-monitor"></div>
       </div>
 
-      <div class="panel glass animate-in" style="--delay: 0.4s">
+      <div class="panel glass animate-in" style="--delay: 0.39s">
         <div class="panel-header">
-          <h2>Infrastructure Drift Status</h2>
-          <span class="tag" id="drift-tag">Terraform State</span>
+          <h2>GreenOps Carbon Grid</h2>
+          <span class="tag" id="green-tier-tag">--</span>
+        </div>
+        <div id="greenops-panel"></div>
+      </div>
+
+      <div class="panel glass animate-in" style="--delay: 0.42s">
+        <div class="panel-header">
+          <h2>Infrastructure Drift</h2>
+          <span class="tag" id="drift-tag">Terraform</span>
         </div>
         <div id="drift-list" class="drift-list"></div>
       </div>
     </section>
 
+    <!-- UNIQUE STANDOUT FEATURE: Interactive What-If FinOps & GreenOps Simulator -->
+    <section class="panel glass animate-in" style="--delay: 0.45s">
+      <div class="panel-header controls-row">
+        <div>
+          <h2>Interactive "What-If" FinOps &amp; GreenOps Simulator</h2>
+          <p class="panel-sub">Model architecture changes before running Terraform — see live USD cost, CO2e carbon impact, and generated HCL.</p>
+        </div>
+        <span class="tag tag-highlight">Live Architecture Planner</span>
+      </div>
+
+      <div class="sim-grid">
+        <div class="sim-controls">
+          <div class="sim-field">
+            <label for="sim-instance">EC2 Instance Type</label>
+            <select id="sim-instance">
+              <option value="t3.micro">t3.micro ($7.88/mo)</option>
+              <option value="t3.small">t3.small ($15.77/mo)</option>
+              <option value="t3.medium" selected>t3.medium ($31.54/mo)</option>
+              <option value="t3.large">t3.large ($63.07/mo)</option>
+              <option value="m6i.large">m6i.large ($73.00/mo)</option>
+              <option value="m6i.xlarge">m6i.xlarge ($146.00/mo)</option>
+            </select>
+          </div>
+
+          <div class="sim-field">
+            <div class="sim-label-row">
+              <label for="sim-count">EC2 Instance Count</label>
+              <strong id="sim-count-val">3</strong>
+            </div>
+            <input type="range" id="sim-count" min="0" max="12" value="3" />
+          </div>
+
+          <div class="sim-field">
+            <div class="sim-label-row">
+              <label for="sim-nat">NAT Gateways ($32.85/mo each)</label>
+              <strong id="sim-nat-val">1</strong>
+            </div>
+            <input type="range" id="sim-nat" min="0" max="3" value="1" />
+          </div>
+
+          <div class="sim-field">
+            <div class="sim-label-row">
+              <label for="sim-ebs">EBS Storage (GiB)</label>
+              <strong id="sim-ebs-val">200 GiB</strong>
+            </div>
+            <input type="range" id="sim-ebs" min="20" max="1000" step="20" value="200" />
+          </div>
+
+          <div class="sim-field">
+            <label for="sim-region">Target AWS Region (GreenOps Grid)</label>
+            <select id="sim-region">
+              <option value="eu-north-1" selected>eu-north-1 · Stockholm (12 gCO2/kWh · 98% Clean)</option>
+              <option value="ca-central-1">ca-central-1 · Canada Central (22 gCO2/kWh · 95% Clean)</option>
+              <option value="eu-west-3">eu-west-3 · Paris (56 gCO2/kWh · 91% Clean)</option>
+              <option value="us-west-2">us-west-2 · Oregon (95 gCO2/kWh · 84% Clean)</option>
+              <option value="eu-central-1">eu-central-1 · Frankfurt (340 gCO2/kWh · 52% Clean)</option>
+              <option value="us-east-1">us-east-1 · N. Virginia (370 gCO2/kWh · 44% Clean)</option>
+              <option value="ap-south-1">ap-south-1 · Mumbai (680 gCO2/kWh · 24% Clean)</option>
+            </select>
+          </div>
+
+          <div class="sim-toggles">
+            <label class="toggle-row">
+              <input type="checkbox" id="sim-schedule" checked />
+              <span>Enable Off-Hours Scheduling (-65% non-prod compute)</span>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="sim-gp3" checked />
+              <span>Use gp3 Storage + Zero-Cost S3 Gateway Endpoint</span>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="sim-rightsize" checked />
+              <span>Apply One-Step Safe Rightsizing Ladder</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="sim-results">
+          <div class="sim-kpi-row">
+            <div class="mini-stat">
+              <span>Baseline Cost</span>
+              <strong id="sim-base-cost">--</strong>
+            </div>
+            <div class="mini-stat accent-border">
+              <span>Optimized Cost</span>
+              <strong id="sim-opt-cost" class="text-emerald">--</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Annual Savings</span>
+              <strong id="sim-annual-save" class="text-emerald">--</strong>
+            </div>
+            <div class="mini-stat">
+              <span>Est. Carbon / yr</span>
+              <strong id="sim-carbon">--</strong>
+            </div>
+          </div>
+
+          <div class="sim-bars" id="sim-bars"></div>
+
+          <div>
+            <div class="sim-label-row" style="margin-bottom:0.4rem">
+              <span class="kpi-label">Auto-Generated Terraform Module Snippet</span>
+              <button class="copy-btn" id="sim-copy-btn" style="margin:0">Copy HCL</button>
+            </div>
+            <pre class="patch-box" id="sim-hcl" style="margin-top:0"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Live AWS Resource Explorer -->
-    <section class="panel glass animate-in" style="--delay: 0.44s">
+    <section class="panel glass animate-in" style="--delay: 0.48s">
       <div class="panel-header controls-row">
         <h2>Live AWS Resource Explorer</h2>
         <div class="tabs" id="resource-tabs" role="tablist">
@@ -176,7 +302,7 @@
     </section>
 
     <!-- Recommendations & Patches -->
-    <section class="panel glass animate-in" style="--delay: 0.48s">
+    <section class="panel glass animate-in" style="--delay: 0.52s">
       <div class="panel-header controls-row">
         <h2>FinOps &amp; Security Recommendations</h2>
         <div class="filters">
@@ -199,7 +325,82 @@
     </section>
   </div>
 
+  <!-- Connect AWS Account Modal -->
+  <div id="connect-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-labelledby="connect-title">
+    <div class="modal-card glass">
+      <div class="modal-header">
+        <div>
+          <h2 id="connect-title">Connect Any AWS Account</h2>
+          <p class="panel-sub">Scan any AWS account live — credentials are never written to Git.</p>
+        </div>
+        <button id="close-connect-btn" class="icon-close" aria-label="Close modal">✕</button>
+      </div>
+
+      <div class="modal-tabs" role="tablist">
+        <button type="button" class="tab active" data-auth-tab="profile">AWS CLI Profile (Recommended)</button>
+        <button type="button" class="tab" data-auth-tab="keys">Temporary Session Keys</button>
+      </div>
+
+      <form id="connect-form" class="modal-form">
+        <div id="auth-panel-profile" class="auth-panel">
+          <div class="form-field">
+            <label for="conn-profile">Local AWS Profile (auto-discovered from ~/.aws)</label>
+            <select id="conn-profile"></select>
+          </div>
+          <div class="form-field">
+            <label for="conn-profile-custom">Or type another profile name</label>
+            <input type="text" id="conn-profile-custom" placeholder="e.g. prod-readonly or default" />
+          </div>
+        </div>
+
+        <div id="auth-panel-keys" class="auth-panel hidden">
+          <div class="security-banner">
+            🔒 Held strictly in local server RAM for this session — never saved to disk or Git.
+          </div>
+          <div class="form-field">
+            <label for="conn-access-key">AWS Access Key ID</label>
+            <input type="text" id="conn-access-key" autocomplete="off" placeholder="AKIA... or ASIA..." />
+          </div>
+          <div class="form-field">
+            <label for="conn-secret-key">AWS Secret Access Key</label>
+            <input type="password" id="conn-secret-key" autocomplete="off" placeholder="••••••••••••••••" />
+          </div>
+          <div class="form-field">
+            <label for="conn-session-token">AWS Session Token (optional, for STS temporary keys)</label>
+            <input type="password" id="conn-session-token" autocomplete="off" placeholder="Optional STS session token" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="conn-region">AWS Region</label>
+            <select id="conn-region"></select>
+          </div>
+          <div class="form-field">
+            <label for="conn-role-arn">Custom IAM Role ARN (optional)</label>
+            <input type="text" id="conn-role-arn" placeholder="Auto-detect cloudpilot-finops-engine-role" />
+          </div>
+        </div>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="conn-auto-role" checked />
+          <span>Auto-detect &amp; assume <code>cloudpilot-finops-engine-role</code> (least-privilege read-only STS)</span>
+        </label>
+
+        <div id="connect-error" class="error-box hidden"></div>
+
+        <div class="modal-footer">
+          <button type="button" id="cancel-connect-btn" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="submit-connect-btn" class="btn btn-primary">
+            <span id="submit-connect-label">Connect &amp; Scan AWS</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="tooltip" class="chart-tooltip" role="status" aria-hidden="true"></div>
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>

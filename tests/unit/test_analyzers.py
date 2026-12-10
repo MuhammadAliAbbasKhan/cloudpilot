@@ -14,7 +14,7 @@ class TestPricingAndAnalyzers(unittest.TestCase):
 
     def test_unattached_ebs_and_unused_eip_detected(self) -> None:
         inv = CloudInventory(
-            account_id="579888123281",
+            account_id="000000000000",
             region="eu-north-1",
             mode="demo",
             ebs_volumes=[

@@ -1,5 +1,6 @@
 let reportData = null;
 let activeTab = "s3_buckets";
+let activeAuthTab = "profile";
 
 const PALETTE = [
   "#38bdf8",
@@ -13,6 +14,43 @@ const PALETTE = [
   "#22c55e",
 ];
 
+const SIM_EC2_MONTHLY = {
+  "t3.micro": 7.88,
+  "t3.small": 15.77,
+  "t3.medium": 31.54,
+  "t3.large": 63.07,
+  "m6i.large": 73.0,
+  "m6i.xlarge": 146.0,
+};
+
+const SIM_DOWNSIZE = {
+  "m6i.xlarge": "m6i.large",
+  "m6i.large": "t3.medium",
+  "t3.large": "t3.medium",
+  "t3.medium": "t3.small",
+  "t3.small": "t3.micro",
+  "t3.micro": "t3.micro",
+};
+
+const SIM_WATTS = {
+  "t3.micro": 7,
+  "t3.small": 11,
+  "t3.medium": 18,
+  "t3.large": 30,
+  "m6i.large": 34,
+  "m6i.xlarge": 64,
+};
+
+const SIM_CARBON = {
+  "eu-north-1": 12,
+  "ca-central-1": 22,
+  "eu-west-3": 56,
+  "us-west-2": 95,
+  "eu-central-1": 340,
+  "us-east-1": 370,
+  "ap-south-1": 680,
+};
+
 function usd(v) {
   return `$${Number(v || 0).toFixed(2)}`;
 }
@@ -24,7 +62,20 @@ function escapeHtml(str) {
     .replaceAll(">", "&gt;");
 }
 
-function animateNumber(el, target, formatter, duration = 850) {
+function showToast(message, isError = false) {
+  const stack = document.getElementById("toast-stack");
+  const el = document.createElement("div");
+  el.className = `toast ${isError ? "error" : ""}`;
+  el.textContent = message;
+  stack.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity 0.25s ease";
+    setTimeout(() => el.remove(), 260);
+  }, 3400);
+}
+
+function animateNumber(el, target, formatter, duration = 800) {
   const start = performance.now();
   function tick(now) {
     const t = Math.min(1, (now - start) / duration);
@@ -84,8 +135,8 @@ function renderHeaderAndKpis(data) {
   animateNumber(document.getElementById("kpi-spend"), data.total_monthly_spend_usd, (n) => usd(n));
   const ceClean =
     data.cost_explorer_status === "active"
-      ? "Cost Explorer: Live"
-      : "Cost Explorer: Ingesting initial billing data (up to 24h)";
+      ? "Cost Explorer: Live billing stream"
+      : "Cost Explorer: Ingesting initial data (up to 24h)";
   document.getElementById("kpi-ce-status").textContent = ceClean;
 
   const primaryBudget = (data.budgets || [])[0];
@@ -125,16 +176,16 @@ function renderHealthGauge(data) {
     ring.style.strokeDashoffset = `${circumference * (1 - score / 100)}`;
   });
 
-  animateNumber(document.getElementById("gauge-score"), score, (n) => `${Math.round(n)}`, 1050);
+  animateNumber(document.getElementById("gauge-score"), score, (n) => `${Math.round(n)}`, 1000);
   const grade = score >= 90 ? "EXCELLENT" : score >= 75 ? "HEALTHY" : score >= 50 ? "MODERATE" : "NEEDS ACTION";
   document.getElementById("health-grade").textContent = grade;
   document.getElementById("health-note").textContent =
     data.recommendations.length === 0
-      ? "All live security, state, and cost guardrails passed with zero open findings."
-      : `${data.recommendations.length} open recommendation(s) across your live AWS footprint.`;
+      ? "All live security, state, and cost guardrails passed."
+      : `${data.recommendations.length} open recommendation(s) across your AWS footprint.`;
 }
 
-/* ---------- Chart 2: 14-Day Live AWS Daily Spend Area Chart ---------- */
+/* ---------- Chart 2: 14-Day Real AWS Daily Spend Area Chart ---------- */
 function renderDailySpendChart(data) {
   const wrap = document.getElementById("daily-spend-chart");
   const points = data.daily_costs || [];
@@ -148,11 +199,11 @@ function renderDailySpendChart(data) {
 
   const W = 680;
   const H = 220;
-  const pad = { top: 20, right: 20, bottom: 32, left: 48 };
+  const pad = { top: 20, right: 18, bottom: 32, left: 48 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
-  const maxSpend = Math.max(...points.map((p) => Number(p.amount_usd || 0)), 1.0);
+  const maxSpend = Math.max(...points.map((p) => Number(p.amount_usd || 0)), 0.5);
   const budgetDaily = ((data.budgets || [])[0]?.limit_usd || 10) / 30;
   const yMax = Math.max(maxSpend * 1.25, budgetDaily * 1.4, 0.5);
 
@@ -209,16 +260,13 @@ function renderDailySpendChart(data) {
   `;
 
   wrap.querySelectorAll(".chart-point").forEach((dot) => {
-    const idx = Number(dot.getAttribute("data-idx"));
-    const pt = coords[idx];
-    dot.addEventListener("mousemove", (e) => {
-      showTooltip(e, `${pt.date}<br><strong>${usd(pt.amount)}</strong>`);
-    });
+    const pt = coords[Number(dot.getAttribute("data-idx"))];
+    dot.addEventListener("mousemove", (e) => showTooltip(e, `${pt.date}<br><strong>${usd(pt.amount)}</strong>`));
     dot.addEventListener("mouseleave", hideTooltip);
   });
 }
 
-/* ---------- Chart 3: Real AWS Resource Distribution Donut ---------- */
+/* ---------- Chart 3: Resource Distribution Donut ---------- */
 function renderServiceDonut(data) {
   const entries = Object.entries(data.service_distribution || {}).filter(([, count]) => count > 0);
   const total = entries.reduce((sum, [, c]) => sum + c, 0);
@@ -231,16 +279,15 @@ function renderServiceDonut(data) {
     return;
   }
 
-  const r = 68;
+  const r = 64;
   const circ = 2 * Math.PI * r;
   let offset = 0;
 
   const slices = entries.map(([name, count], i) => {
-    const frac = count / total;
-    const len = frac * circ;
+    const len = (count / total) * circ;
     const color = PALETTE[i % PALETTE.length];
     const html = `
-      <circle class="donut-slice" cx="95" cy="95" r="${r}"
+      <circle class="donut-slice" cx="90" cy="90" r="${r}"
         stroke="${color}"
         stroke-dasharray="${len.toFixed(2)} ${(circ - len).toFixed(2)}"
         stroke-dashoffset="${(-offset).toFixed(2)}"
@@ -251,7 +298,7 @@ function renderServiceDonut(data) {
   });
 
   wrap.innerHTML = `
-    <svg viewBox="0 0 190 190" style="width:100%;height:100%;transform:rotate(-90deg)">
+    <svg viewBox="0 0 180 180" style="width:100%;height:100%;transform:rotate(-90deg)">
       ${slices.map((s) => s.html).join("")}
     </svg>
     <div class="donut-center">
@@ -290,11 +337,10 @@ function renderServiceDonut(data) {
   });
 }
 
-/* ---------- Chart 4: 6-Pillar Posture Bars ---------- */
+/* ---------- Chart 4: 6-Pillar Posture ---------- */
 function renderPostureBars(data) {
   const container = document.getElementById("posture-bars");
-  const entries = Object.entries(data.posture_scores || {});
-  container.innerHTML = entries
+  container.innerHTML = Object.entries(data.posture_scores || {})
     .map(([pillar, score]) => {
       const grad =
         score >= 85
@@ -323,7 +369,7 @@ function renderPostureBars(data) {
   });
 }
 
-/* ---------- Budget Monitor & Drift ---------- */
+/* ---------- Budget Monitor, GreenOps Panel & Drift ---------- */
 function renderBudgetMonitor(data) {
   const container = document.getElementById("budget-monitor");
   const budgets = data.budgets || [];
@@ -339,27 +385,65 @@ function renderBudgetMonitor(data) {
       return `
         <div class="budget-card">
           <div class="budget-top">
-            <span class="budget-name">${escapeHtml(b.name)} (${escapeHtml(b.time_unit)})</span>
+            <span class="budget-name">${escapeHtml(b.name)}</span>
             <span class="budget-figures">Actual ${actualPct.toFixed(1)}% · Forecast ${forecastPct.toFixed(1)}%</span>
           </div>
           <div class="budget-bar-wrap">
             <span class="threshold-pin" style="left:50%">50%</span>
             <span class="threshold-pin" style="left:80%">80%</span>
             <span class="threshold-pin" style="left:98%">100%</span>
-            <div class="meter-track" style="height:14px">
+            <div class="meter-track" style="height:13px">
               <div class="meter-fill" data-target="${Math.max(actualPct, 2)}"
                 style="background:linear-gradient(90deg,#10b981,#38bdf8)"></div>
             </div>
           </div>
           <div class="budget-stats">
-            <div class="mini-stat"><span>Monthly Cap</span><strong>${usd(b.limit_usd)}</strong></div>
-            <div class="mini-stat"><span>Actual Spend</span><strong>${usd(b.actual_spend_usd)}</strong></div>
-            <div class="mini-stat"><span>AWS Forecast</span><strong>${usd(b.forecasted_spend_usd)}</strong></div>
+            <div class="mini-stat"><span>Cap</span><strong>${usd(b.limit_usd)}</strong></div>
+            <div class="mini-stat"><span>Actual</span><strong>${usd(b.actual_spend_usd)}</strong></div>
+            <div class="mini-stat"><span>Forecast</span><strong>${usd(b.forecasted_spend_usd)}</strong></div>
           </div>
         </div>
       `;
     })
     .join("");
+
+  requestAnimationFrame(() => {
+    container.querySelectorAll(".meter-fill").forEach((bar) => {
+      bar.style.width = `${bar.getAttribute("data-target")}%`;
+    });
+  });
+}
+
+function renderGreenOps(data) {
+  const g = data.greenops || {
+    region: data.region,
+    region_label: data.region,
+    gco2_per_kwh: 12,
+    renewable_pct: 98,
+    tier: "Ultra-Green",
+    estimated_co2_kg_month: 0,
+    recommendation: "Low-carbon region active.",
+  };
+
+  document.getElementById("green-tier-tag").textContent = g.tier;
+  const container = document.getElementById("greenops-panel");
+  container.innerHTML = `
+    <div class="green-card">
+      <div class="budget-top">
+        <span class="budget-name">🌿 ${escapeHtml(g.region_label)}</span>
+        <span class="budget-figures">${g.renewable_pct}% Clean Grid</span>
+      </div>
+      <div class="meter-track" style="height:11px">
+        <div class="meter-fill" data-target="${g.renewable_pct}" style="background:linear-gradient(90deg,#14b8a6,#10b981)"></div>
+      </div>
+      <div class="budget-stats">
+        <div class="mini-stat"><span>Intensity</span><strong>${g.gco2_per_kwh} g/kWh</strong></div>
+        <div class="mini-stat"><span>CO2e / mo</span><strong>${g.estimated_co2_kg_month} kg</strong></div>
+        <div class="mini-stat"><span>Power / mo</span><strong>${g.estimated_kwh_month || 0} kWh</strong></div>
+      </div>
+      <p class="rec-rationale" style="margin-top:0">${escapeHtml(g.recommendation)}</p>
+    </div>
+  `;
 
   requestAnimationFrame(() => {
     container.querySelectorAll(".meter-fill").forEach((bar) => {
@@ -378,8 +462,8 @@ function renderDrift(data) {
       <div class="clean-state">
         <span>✅</span>
         <div>
-          <strong>Zero Infrastructure Drift Detected</strong><br />
-          Live AWS resources match your version-controlled Terraform state in S3.
+          <strong>Zero Drift Detected</strong><br />
+          Live AWS resources match your Terraform state in S3.
         </div>
       </div>
     `;
@@ -400,6 +484,81 @@ function renderDrift(data) {
     `
     )
     .join("");
+}
+
+/* ---------- Interactive What-If FinOps + GreenOps Simulator ---------- */
+function updateSimulator() {
+  const instType = document.getElementById("sim-instance").value;
+  const count = Number(document.getElementById("sim-count").value);
+  const natCount = Number(document.getElementById("sim-nat").value);
+  const ebsGb = Number(document.getElementById("sim-ebs").value);
+  const region = document.getElementById("sim-region").value;
+  const useSchedule = document.getElementById("sim-schedule").checked;
+  const useGp3 = document.getElementById("sim-gp3").checked;
+  const useRightsize = document.getElementById("sim-rightsize").checked;
+
+  document.getElementById("sim-count-val").textContent = String(count);
+  document.getElementById("sim-nat-val").textContent = String(natCount);
+  document.getElementById("sim-ebs-val").textContent = `${ebsGb} GiB`;
+
+  const baseEc2 = (SIM_EC2_MONTHLY[instType] || 31.54) * count;
+  const baseNat = natCount * 32.85;
+  const baseEbs = ebsGb * 0.105; // gp2 baseline
+  const baseTotal = baseEc2 + baseNat + baseEbs;
+
+  const targetType = useRightsize ? SIM_DOWNSIZE[instType] || instType : instType;
+  const optEc2 = (SIM_EC2_MONTHLY[targetType] || 15.77) * count * (useSchedule ? 0.35 : 1.0);
+  const optNat = useGp3 ? Math.max(0, natCount - 1) * 32.85 : baseNat;
+  const optEbs = ebsGb * (useGp3 ? 0.084 : 0.105);
+  const optTotal = optEc2 + optNat + optEbs;
+
+  const monthlySave = Math.max(0, baseTotal - optTotal);
+  const annualSave = monthlySave * 12;
+  const savePct = baseTotal > 0 ? Math.round((monthlySave / baseTotal) * 100) : 0;
+
+  const watts = (SIM_WATTS[targetType] || 18) * count * (useSchedule ? 0.35 : 1.0);
+  const kwhYear = (watts * 730 * 12) / 1000 + ebsGb * 0.00065 * 12;
+  const carbonKgYear = ((kwhYear * (SIM_CARBON[region] || 350)) / 1000).toFixed(1);
+
+  document.getElementById("sim-base-cost").textContent = `${usd(baseTotal)}/mo`;
+  document.getElementById("sim-opt-cost").textContent = `${usd(optTotal)}/mo`;
+  document.getElementById("sim-annual-save").textContent = `${usd(annualSave)}/yr`;
+  document.getElementById("sim-carbon").textContent = `${carbonKgYear} kg CO2e`;
+
+  const maxBar = Math.max(baseTotal, 1);
+  document.getElementById("sim-bars").innerHTML = `
+    <div class="posture-row">
+      <div class="posture-meta">
+        <span>Baseline Architecture (${count}x ${instType}, ${natCount} NAT, gp2)</span>
+        <strong>${usd(baseTotal)}/mo</strong>
+      </div>
+      <div class="meter-track" style="height:12px">
+        <div class="meter-fill" style="width:100%;background:linear-gradient(90deg,#f59e0b,#ef4444)"></div>
+      </div>
+    </div>
+    <div class="posture-row">
+      <div class="posture-meta">
+        <span>CloudPilot Optimized (-${savePct}% cost · ${region})</span>
+        <strong class="text-emerald">${usd(optTotal)}/mo (Save ${usd(monthlySave)}/mo)</strong>
+      </div>
+      <div class="meter-track" style="height:12px">
+        <div class="meter-fill" style="width:${Math.max(4, Math.round((optTotal / maxBar) * 100))}%;background:linear-gradient(90deg,#0ea5e9,#10b981)"></div>
+      </div>
+    </div>
+  `;
+
+  const hcl = `# CloudPilot Simulated Optimization (${region} · Saves ${usd(annualSave)}/yr)
+module "vpc" {
+  source             = "../../modules/vpc"
+  enable_nat_gateway = ${optNat > 0 ? "true" : "false"}
+}
+
+module "compute" {
+  source              = "../../modules/compute"
+  instance_type       = "${targetType}" # Right-sized from ${instType}
+  root_volume_size_gb = ${ebsGb}         # ${useGp3 ? "gp3 (20% cheaper)" : "gp2"}
+}`;
+  document.getElementById("sim-hcl").textContent = hcl;
 }
 
 /* ---------- Live Resource Explorer Tabs ---------- */
@@ -527,7 +686,7 @@ function renderResourceTab() {
   const ebs = res.ebs_volumes || [];
   const eips = res.elastic_ips || [];
   if (!ec2.length && !ebs.length && !eips.length) {
-    wrap.innerHTML = `<div class="clean-state"><span>✅</span><div><strong>\$0 Compute Footprint:</strong> No running EC2 instances, orphaned EBS volumes, or idle Elastic IPs in ${escapeHtml(reportData.region)}.</div></div>`;
+    wrap.innerHTML = `<div class="clean-state"><span>✅</span><div><strong>$0 Compute Footprint:</strong> No running EC2 instances, orphaned EBS volumes, or idle Elastic IPs in ${escapeHtml(reportData.region)}.</div></div>`;
     return;
   }
   wrap.innerHTML = `
@@ -595,10 +754,137 @@ function renderRecommendations() {
   container.querySelectorAll(".copy-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await navigator.clipboard.writeText(btn.getAttribute("data-patch") || "");
-      btn.textContent = "Copied!";
-      setTimeout(() => (btn.textContent = "Copy Terraform Patch"), 1400);
+      showToast("Terraform patch copied to clipboard.");
     });
   });
+}
+
+/* ---------- Export Executive Markdown Report ---------- */
+function exportMarkdownReport() {
+  if (!reportData) return showToast("No live report loaded yet.", true);
+  const d = reportData;
+  const md = [
+    `# CloudPilot Live FinOps & GreenOps Executive Report`,
+    ``,
+    `- **Generated:** ${d.generated_at}`,
+    `- **AWS Account:** ${d.account_id}`,
+    `- **Region:** ${d.region} (${d.greenops?.tier || "N/A"} · ${d.greenops?.renewable_pct ?? "--"}% clean grid)`,
+    `- **Authenticated Identity:** ${d.identity_arn}`,
+    `- **Monthly Spend:** ${usd(d.total_monthly_spend_usd)}`,
+    `- **Potential Savings:** ${usd(d.potential_monthly_savings_usd)}/mo (${usd(d.potential_annual_savings_usd)}/yr)`,
+    `- **Health Score:** ${d.health_score}/100`,
+    ``,
+    `## 6-Pillar Posture Scores`,
+    ...Object.entries(d.posture_scores || {}).map(([k, v]) => `- **${k}:** ${v}%`),
+    ``,
+    `## Open Recommendations (${(d.recommendations || []).length})`,
+    ...(d.recommendations?.length
+      ? d.recommendations.map((r) => `- [${r.severity.toUpperCase()}] **${r.title}** — Save ${usd(r.monthly_savings_usd)}/mo`)
+      : ["- None — live AWS account passed all guardrails."]),
+    ``,
+  ].join("\n");
+
+  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `cloudpilot-finops-${d.account_id}-${d.region}.md`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  showToast("Executive FinOps report exported (.md).");
+}
+
+/* ---------- Connect Any AWS Account Modal ---------- */
+async function populateConnectModal() {
+  try {
+    const res = await fetch("/api/profiles");
+    if (!res.ok) return;
+    const info = await res.json();
+
+    const profSel = document.getElementById("conn-profile");
+    const profiles = info.profiles || [];
+    profSel.innerHTML = profiles.length
+      ? profiles.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("")
+      : `<option value="">(No ~/.aws profiles detected — use Temporary Keys tab)</option>`;
+    if (info.active?.profile && profiles.includes(info.active.profile)) {
+      profSel.value = info.active.profile;
+    }
+
+    const regSel = document.getElementById("conn-region");
+    regSel.innerHTML = (info.regions || [])
+      .map(
+        (r) =>
+          `<option value="${escapeHtml(r.code)}">${escapeHtml(r.code)} · ${escapeHtml(r.label)} (${r.renewable_pct}% Clean)</option>`
+      )
+      .join("");
+    if (info.active?.region) regSel.value = info.active.region;
+    document.getElementById("conn-role-arn").value = info.active?.role_arn || "";
+    document.getElementById("conn-auto-role").checked = info.active?.auto_assume_role !== false;
+  } catch {
+    // Non-fatal if opened statically
+  }
+}
+
+function openConnectModal() {
+  populateConnectModal();
+  document.getElementById("connect-error").classList.add("hidden");
+  document.getElementById("connect-modal").classList.add("open");
+  document.getElementById("connect-modal").setAttribute("aria-hidden", "false");
+}
+
+function closeConnectModal() {
+  document.getElementById("connect-modal").classList.remove("open");
+  document.getElementById("connect-modal").setAttribute("aria-hidden", "true");
+}
+
+async function handleConnectSubmit(evt) {
+  evt.preventDefault();
+  const errBox = document.getElementById("connect-error");
+  const submitBtn = document.getElementById("submit-connect-btn");
+  const submitLbl = document.getElementById("submit-connect-label");
+  errBox.classList.add("hidden");
+
+  const payload = {
+    auth_method: activeAuthTab,
+    region: document.getElementById("conn-region").value,
+    role_arn: document.getElementById("conn-role-arn").value.trim(),
+    auto_assume_role: document.getElementById("conn-auto-role").checked,
+  };
+
+  if (activeAuthTab === "keys") {
+    payload.access_key_id = document.getElementById("conn-access-key").value.trim();
+    payload.secret_access_key = document.getElementById("conn-secret-key").value.trim();
+    payload.session_token = document.getElementById("conn-session-token").value.trim();
+  } else {
+    const customProfile = document.getElementById("conn-profile-custom").value.trim();
+    payload.profile = customProfile || document.getElementById("conn-profile").value;
+  }
+
+  submitBtn.disabled = true;
+  submitLbl.textContent = "Connecting & Scanning AWS...";
+
+  try {
+    const res = await fetch("/api/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+
+    // Clear sensitive inputs immediately after connecting
+    document.getElementById("conn-secret-key").value = "";
+    document.getElementById("conn-session-token").value = "";
+
+    renderAll(body);
+    closeConnectModal();
+    showToast(`Connected live to AWS Account ${body.account_id} (${body.region}).`);
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove("hidden");
+  } finally {
+    submitBtn.disabled = false;
+    submitLbl.textContent = "Connect & Scan AWS";
+  }
 }
 
 function renderAll(data) {
@@ -609,6 +895,7 @@ function renderAll(data) {
   renderServiceDonut(data);
   renderPostureBars(data);
   renderBudgetMonitor(data);
+  renderGreenOps(data);
   renderDrift(data);
   renderResourceTab();
   renderRecommendations();
@@ -616,7 +903,11 @@ function renderAll(data) {
 
 async function loadReport() {
   const res = await fetch(`./data/report.json?t=${Date.now()}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    openConnectModal();
+    showToast("Connect an AWS account to start your first live scan.");
+    return;
+  }
   renderAll(await res.json());
 }
 
@@ -625,30 +916,61 @@ async function triggerLiveRefresh() {
   const label = document.getElementById("refresh-label");
   btn.disabled = true;
   btn.classList.add("spinning");
-  label.textContent = "Syncing AWS...";
+  label.textContent = "Syncing...";
 
   try {
     const res = await fetch("/api/refresh", { method: "POST" });
-    if (!res.ok) {
-      const errBody = await res.text();
-      throw new Error(errBody || `HTTP ${res.status}`);
-    }
     const fresh = await res.json();
+    if (!res.ok) throw new Error(fresh.error || `HTTP ${res.status}`);
     renderAll(fresh);
-    label.textContent = "Synced!";
-    setTimeout(() => (label.textContent = "Sync Live AWS"), 1600);
+    showToast(`Live AWS telemetry refreshed for account ${fresh.account_id}.`);
   } catch (err) {
-    alert(`Live AWS sync failed: ${err.message}`);
-    label.textContent = "Sync Live AWS";
+    showToast(`Live sync failed: ${err.message}`, true);
   } finally {
     btn.disabled = false;
     btn.classList.remove("spinning");
+    label.textContent = "Sync Live";
   }
 }
 
 async function init() {
   initTheme();
+  updateSimulator();
+
+  // Simulator listeners
+  ["sim-instance", "sim-count", "sim-nat", "sim-ebs", "sim-region", "sim-schedule", "sim-gp3", "sim-rightsize"].forEach(
+    (id) => document.getElementById(id).addEventListener("input", updateSimulator)
+  );
+  document.getElementById("sim-copy-btn").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(document.getElementById("sim-hcl").textContent || "");
+    showToast("Simulated Terraform HCL copied to clipboard.");
+  });
+
+  // Header & modal listeners
+  document.getElementById("open-connect-btn").addEventListener("click", openConnectModal);
+  document.getElementById("close-connect-btn").addEventListener("click", closeConnectModal);
+  document.getElementById("cancel-connect-btn").addEventListener("click", closeConnectModal);
+  document.getElementById("connect-form").addEventListener("submit", handleConnectSubmit);
   document.getElementById("refresh-btn").addEventListener("click", triggerLiveRefresh);
+  document.getElementById("export-btn").addEventListener("click", exportMarkdownReport);
+
+  document.getElementById("connect-modal").addEventListener("click", (e) => {
+    if (e.target.id === "connect-modal") closeConnectModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeConnectModal();
+  });
+
+  document.querySelectorAll("[data-auth-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-auth-tab]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeAuthTab = btn.getAttribute("data-auth-tab");
+      document.getElementById("auth-panel-profile").classList.toggle("hidden", activeAuthTab !== "profile");
+      document.getElementById("auth-panel-keys").classList.toggle("hidden", activeAuthTab !== "keys");
+    });
+  });
+
   document.getElementById("filter-env").addEventListener("change", renderRecommendations);
   document.getElementById("filter-severity").addEventListener("change", renderRecommendations);
 
@@ -665,6 +987,5 @@ async function init() {
 }
 
 init().catch((err) => {
-  document.getElementById("recommendations-list").innerHTML =
-    `<div class="drift-card">Failed to load live AWS report: ${escapeHtml(err.message)}</div>`;
+  showToast(`Startup error: ${err.message}`, true);
 });

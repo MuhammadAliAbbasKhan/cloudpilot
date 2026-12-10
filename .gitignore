@@ -68,6 +68,7 @@ node_modules/
 .next/
 out/
 dist/
+dashboard/data/*.json
 
 # Experiments data (large files)
 experiments/raw/

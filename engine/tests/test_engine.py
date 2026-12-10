@@ -25,7 +25,7 @@ class TestCloudPilotEngine(unittest.TestCase):
 
     def test_prod_reliability_guardrail_blocks_aggressive_downsize(self) -> None:
         inv = CloudInventory(
-            account_id="579888123281",
+            account_id="000000000000",
             region="eu-north-1",
             mode="demo",
             ec2_instances=[

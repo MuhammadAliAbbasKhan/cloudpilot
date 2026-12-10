@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from engine.analyzers import Finding, analyze_inventory
 from engine.models import CloudInventory, FinOpsReport, Recommendation
+from engine.utils.greenops import compute_greenops_summary
 
 
 def _render_terraform_patch(finding: Finding) -> str:
@@ -170,6 +171,10 @@ def build_report(inventory: CloudInventory) -> FinOpsReport:
         "Elastic IPs": len(inventory.elastic_ips),
     }
 
+    running_types = [i.instance_type for i in inventory.ec2_instances if i.state == "running"]
+    total_ebs_gb = sum(v.size_gb for v in inventory.ebs_volumes)
+    greenops = compute_greenops_summary(inventory.region, running_types, total_ebs_gb)
+
     return FinOpsReport(
         generated_at=datetime.now(timezone.utc).isoformat(),
         mode=inventory.mode,
@@ -202,6 +207,7 @@ def build_report(inventory: CloudInventory) -> FinOpsReport:
         daily_costs=list(inventory.daily_costs),
         service_costs=list(inventory.service_costs),
         cost_explorer_status=inventory.cost_explorer_status,
+        greenops=greenops,
         resources={
             "s3_buckets": [asdict(x) for x in inventory.s3_buckets],
             "dynamodb_tables": [asdict(x) for x in inventory.dynamodb_tables],

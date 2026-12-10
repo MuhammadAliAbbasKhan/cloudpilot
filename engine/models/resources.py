@@ -170,6 +170,7 @@ class FinOpsReport:
     daily_costs: list[DailyCostPoint]
     service_costs: list[ServiceCostItem]
     cost_explorer_status: str
+    greenops: dict[str, Any]
     resources: dict[str, Any]
     recommendations: list[Recommendation]
     drift_items: list[DriftItem]
