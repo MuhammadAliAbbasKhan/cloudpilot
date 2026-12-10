@@ -1,0 +1,23 @@
+{
+  "experiment_id": "EXP-001",
+  "title": "Rightsizing, Storage Modernization, Orphan Cleanup & Security Remediation",
+  "before": {
+    "monthly_spend_usd": 303.5,
+    "health_score": 17,
+    "open_recommendations": 9,
+    "drift_items": 1
+  },
+  "after": {
+    "monthly_spend_usd": 205.25,
+    "health_score": 88,
+    "open_recommendations": 2,
+    "drift_items": 0
+  },
+  "impact": {
+    "monthly_savings_usd": 98.25,
+    "annual_savings_usd": 1179.0,
+    "cost_reduction_percent": 32.4,
+    "health_score_gain": 71,
+    "prod_p95_cpu_preserved": true
+  }
+}
