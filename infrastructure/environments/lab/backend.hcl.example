@@ -1,0 +1,8 @@
+# Copy this file to backend.hcl and replace <ACCOUNT_ID> with your 12-digit AWS Account ID.
+# backend.hcl is gitignored so your Account ID is never committed to Git.
+
+bucket         = "cloudpilot-tfstate-<ACCOUNT_ID>"
+key            = "environments/lab/terraform.tfstate"
+region         = "eu-north-1"
+dynamodb_table = "cloudpilot-terraform-locks"
+encrypt        = true

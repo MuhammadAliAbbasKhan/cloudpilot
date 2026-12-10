@@ -1,0 +1,6 @@
+# Copy this file to terraform.tfvars and put your real email address.
+# terraform.tfvars is gitignored so your personal email is never pushed to Git.
+
+aws_region           = "eu-north-1"
+monthly_budget_limit = "10"
+alert_email          = "your-email@example.com"
