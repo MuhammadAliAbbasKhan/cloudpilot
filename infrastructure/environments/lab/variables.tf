@@ -9,3 +9,21 @@ variable "environment" {
   type        = string
   default     = "lab"
 }
+
+variable "enable_workloads" {
+  description = "Set true to provision VPC, security, compute, monitoring, and cost modules in lab"
+  type        = bool
+  default     = false
+}
+
+variable "instance_type" {
+  description = "EC2 instance type for lab workload experiments"
+  type        = string
+  default     = "t3.micro"
+}
+
+variable "alert_email" {
+  description = "Optional email for Cost Anomaly Detection alerts in lab"
+  type        = string
+  default     = ""
+}
