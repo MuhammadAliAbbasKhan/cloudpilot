@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 from engine.analyzers import Finding, analyze_inventory
+from engine.analyzers.governance import build_dry_run_remediation_plan, build_tag_compliance_matrix
 from engine.models import CloudInventory, FinOpsReport, Recommendation
 from engine.utils.greenops import compute_greenops_summary
 
@@ -174,6 +175,20 @@ def build_report(inventory: CloudInventory) -> FinOpsReport:
     running_types = [i.instance_type for i in inventory.ec2_instances if i.state == "running"]
     total_ebs_gb = sum(v.size_gb for v in inventory.ebs_volumes)
     greenops = compute_greenops_summary(inventory.region, running_types, total_ebs_gb)
+    tag_compliance = build_tag_compliance_matrix(inventory)
+    remediation_plan = build_dry_run_remediation_plan(inventory, recommendations)
+    scanned_regions = inventory.scanned_regions or [inventory.region]
+    regional_breakdown = inventory.regional_breakdown or {
+        inventory.region: {
+            "ec2": len(inventory.ec2_instances),
+            "ebs": len(inventory.ebs_volumes),
+            "eips": len(inventory.elastic_ips),
+            "vpcs": len(inventory.vpcs),
+            "sgs": len(inventory.security_groups),
+            "zombies": sum(1 for v in inventory.ebs_volumes if v.state == "available")
+            + sum(1 for e in inventory.elastic_ips if not e.associated),
+        }
+    }
 
     return FinOpsReport(
         generated_at=datetime.now(timezone.utc).isoformat(),
@@ -208,6 +223,10 @@ def build_report(inventory: CloudInventory) -> FinOpsReport:
         service_costs=list(inventory.service_costs),
         cost_explorer_status=inventory.cost_explorer_status,
         greenops=greenops,
+        scanned_regions=scanned_regions,
+        regional_breakdown=regional_breakdown,
+        tag_compliance=tag_compliance,
+        remediation_plan=remediation_plan,
         resources={
             "s3_buckets": [asdict(x) for x in inventory.s3_buckets],
             "dynamodb_tables": [asdict(x) for x in inventory.dynamodb_tables],

@@ -50,6 +50,7 @@ data "aws_iam_policy_document" "finops_readonly" {
     sid    = "ResourceInventoryRead"
     effect = "Allow"
     actions = [
+      "ec2:DescribeRegions",
       "ec2:DescribeInstances",
       "ec2:DescribeVolumes",
       "ec2:DescribeAddresses",

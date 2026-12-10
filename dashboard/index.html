@@ -32,6 +32,10 @@
             <span>🔗</span>
             <span>Connect AWS</span>
           </button>
+          <button id="scan-all-btn" class="btn btn-ghost" title="Sweep all enabled AWS regions in parallel for zombie resources">
+            <span>🌍</span>
+            <span id="scan-all-label" class="hide-xs">Scan All Regions</span>
+          </button>
           <button id="refresh-btn" class="btn btn-primary" title="Pull fresh live telemetry from AWS">
             <svg class="icon-spin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -172,6 +176,49 @@
           <span class="tag" id="drift-tag">Terraform</span>
         </div>
         <div id="drift-list" class="drift-list"></div>
+      </div>
+    </section>
+
+    <!-- NEW: Historical SQLite Trend Chart + Multi-Region Zombie Matrix -->
+    <section class="charts-mid-grid">
+      <div class="panel glass animate-in" style="--delay: 0.43s">
+        <div class="panel-header">
+          <h2>Historical Health &amp; Spend Trend</h2>
+          <span class="tag" id="history-count-tag">SQLite Snapshots</span>
+        </div>
+        <div class="line-chart-wrap" id="history-trend-chart"></div>
+      </div>
+
+      <div class="panel glass animate-in" style="--delay: 0.44s">
+        <div class="panel-header">
+          <h2>Multi-Region Zombie Scanner</h2>
+          <span class="tag" id="regions-scanned-tag">1 Region</span>
+        </div>
+        <div id="multi-region-wrap" class="resource-wrap"></div>
+      </div>
+    </section>
+
+    <!-- NEW: Live Policy-as-Code & Drift Runner + Tag Compliance Matrix -->
+    <section class="charts-mid-grid">
+      <div class="panel glass animate-in" style="--delay: 0.445s">
+        <div class="panel-header controls-row">
+          <div>
+            <h2>Live Policy-as-Code &amp; Drift Audit</h2>
+            <p class="panel-sub">Runs static Terraform guardrails, <code>terraform fmt</code>, and live lab drift checks.</p>
+          </div>
+          <button id="run-audit-btn" class="btn btn-primary">
+            <span id="run-audit-label">Run Live Audit</span>
+          </button>
+        </div>
+        <div id="policy-audit-panel"></div>
+      </div>
+
+      <div class="panel glass animate-in" style="--delay: 0.448s">
+        <div class="panel-header">
+          <h2>Cost-Allocation Tag Compliance</h2>
+          <span class="tag" id="tag-overall-badge">--%</span>
+        </div>
+        <div id="tag-compliance-panel"></div>
       </div>
     </section>
 
@@ -323,6 +370,36 @@
       </div>
       <div id="recommendations-list" class="rec-list"></div>
     </section>
+    <!-- NEW: Safe Dry-Run Remediation Plan + Slack/Discord Alerts -->
+    <section class="charts-mid-grid">
+      <div class="panel glass animate-in" style="--delay: 0.54s">
+        <div class="panel-header">
+          <h2>Safe Dry-Run Remediation Plan</h2>
+          <span class="tag tag-highlight">--dry-run Only</span>
+        </div>
+        <div id="remediation-list" class="rec-list"></div>
+      </div>
+
+      <div class="panel glass animate-in" style="--delay: 0.56s">
+        <div class="panel-header">
+          <h2>Slack / Discord Alert Dispatcher</h2>
+          <span class="tag">Instant Webhooks</span>
+        </div>
+        <form id="webhook-form" class="modal-form">
+          <div class="form-field">
+            <label for="webhook-url">Slack or Discord Webhook URL (never saved to Git)</label>
+            <input type="password" id="webhook-url" autocomplete="off" placeholder="https://hooks.slack.com/services/... or https://discord.com/api/webhooks/..." />
+          </div>
+          <div class="btn-row" style="justify-content:flex-start">
+            <button type="button" id="webhook-preview-btn" class="btn btn-ghost">Preview Payload</button>
+            <button type="submit" id="webhook-send-btn" class="btn btn-accent">
+              <span id="webhook-send-label">Send Live Alert</span>
+            </button>
+          </div>
+          <pre id="webhook-preview-box" class="patch-box hidden"></pre>
+        </form>
+      </div>
+    </section>
   </div>
 
   <!-- Connect AWS Account Modal -->
@@ -385,6 +462,11 @@
         <label class="toggle-row">
           <input type="checkbox" id="conn-auto-role" checked />
           <span>Auto-detect &amp; assume <code>cloudpilot-finops-engine-role</code> (least-privilege read-only STS)</span>
+        </label>
+
+        <label class="toggle-row">
+          <input type="checkbox" id="conn-all-regions" />
+          <span>🌍 Scan ALL enabled AWS regions in parallel (detect forgotten zombie resources)</span>
         </label>
 
         <div id="connect-error" class="error-box hidden"></div>

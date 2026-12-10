@@ -819,6 +819,7 @@ async function populateConnectModal() {
     if (info.active?.region) regSel.value = info.active.region;
     document.getElementById("conn-role-arn").value = info.active?.role_arn || "";
     document.getElementById("conn-auto-role").checked = info.active?.auto_assume_role !== false;
+    document.getElementById("conn-all-regions").checked = Boolean(info.active?.scan_all_regions);
   } catch {
     // Non-fatal if opened statically
   }
@@ -848,6 +849,7 @@ async function handleConnectSubmit(evt) {
     region: document.getElementById("conn-region").value,
     role_arn: document.getElementById("conn-role-arn").value.trim(),
     auto_assume_role: document.getElementById("conn-auto-role").checked,
+    scan_all_regions: document.getElementById("conn-all-regions").checked,
   };
 
   if (activeAuthTab === "keys") {
@@ -887,6 +889,345 @@ async function handleConnectSubmit(evt) {
   }
 }
 
+/* ---------- Multi-Region Zombie Matrix ---------- */
+function renderMultiRegionMatrix(data) {
+  const breakdown = data.regional_breakdown || {};
+  const regions = Object.keys(breakdown);
+  document.getElementById("regions-scanned-tag").textContent =
+    `${regions.length} Region${regions.length === 1 ? "" : "s"}`;
+
+  const wrap = document.getElementById("multi-region-wrap");
+  if (!regions.length) {
+    wrap.innerHTML = `<p class="rec-rationale">Run a scan to inspect AWS regions.</p>`;
+    return;
+  }
+
+  wrap.innerHTML = `
+    <div class="region-scroll">
+      <table class="data-table" style="min-width:420px">
+        <thead>
+          <tr><th>Region</th><th>EC2</th><th>EBS</th><th>EIP</th><th>VPC</th><th>Zombies</th></tr>
+        </thead>
+        <tbody>
+          ${regions
+            .map((r) => {
+              const s = breakdown[r] || {};
+              const z = Number(s.zombies || 0);
+              return `<tr>
+                <td><strong>${escapeHtml(r)}</strong></td>
+                <td>${s.ec2 || 0}</td>
+                <td>${s.ebs || 0}</td>
+                <td>${s.eips || 0}</td>
+                <td>${s.vpcs || 0}</td>
+                <td>${z > 0 ? `<span class="badge-danger">${z} Zombie</span>` : '<span class="badge-ok">0 Clean</span>'}</td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/* ---------- Historical SQLite Trend Chart ---------- */
+async function loadAndRenderHistory() {
+  const wrap = document.getElementById("history-trend-chart");
+  try {
+    const res = await fetch(`/api/history?t=${Date.now()}`);
+    if (!res.ok) return;
+    const payload = await res.json();
+    const snaps = payload.snapshots || [];
+    document.getElementById("history-count-tag").textContent =
+      `${snaps.length} Snapshot${snaps.length === 1 ? "" : "s"}`;
+
+    if (!snaps.length) {
+      wrap.innerHTML = `<div class="clean-state">No historical snapshots yet — click <strong>Sync Live</strong> to log your first scan.</div>`;
+      return;
+    }
+
+    const W = 540;
+    const H = 215;
+    const pad = { top: 20, right: 20, bottom: 32, left: 42 };
+    const plotW = W - pad.left - pad.right;
+    const plotH = H - pad.top - pad.bottom;
+
+    const coords = snaps.map((s, idx) => {
+      const x =
+        snaps.length === 1
+          ? pad.left + plotW / 2
+          : pad.left + (idx / (snaps.length - 1)) * plotW;
+      const score = Number(s.health_score || 0);
+      const y = pad.top + plotH - (score / 100) * plotH;
+      return {
+        x,
+        y,
+        score,
+        spend: Number(s.monthly_spend_usd || 0),
+        res: Number(s.resource_count || 0),
+        regions: Number(s.scanned_regions_count || 1),
+        label: (s.generated_at || "").slice(11, 16) || `#${idx + 1}`,
+        fullTime: s.generated_at ? new Date(s.generated_at).toLocaleString() : `#${idx + 1}`,
+      };
+    });
+
+    const linePath =
+      coords.length > 1
+        ? coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ")
+        : "";
+
+    const yTicks = [0, 25, 50, 75, 100].map((v) => ({
+      y: pad.top + plotH - (v / 100) * plotH,
+      label: `${v}`,
+    }));
+
+    wrap.innerHTML = `
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        ${yTicks
+          .map(
+            (t) => `
+          <line class="chart-grid-line" x1="${pad.left}" y1="${t.y}" x2="${W - pad.right}" y2="${t.y}" />
+          <text class="chart-axis-text" x="${pad.left - 8}" y="${t.y + 4}" text-anchor="end">${t.label}</text>
+        `
+          )
+          .join("")}
+        ${linePath ? `<path class="chart-line-path" d="${linePath}" style="stroke:#10b981" />` : ""}
+        ${coords
+          .map(
+            (c, i) => `
+          <circle class="chart-point" cx="${c.x}" cy="${c.y}" r="4.8" style="stroke:#10b981" data-hidx="${i}" />
+          ${
+            i === 0 || i === coords.length - 1 || i === Math.floor(coords.length / 2)
+              ? `<text class="chart-axis-text" x="${c.x}" y="${H - 8}" text-anchor="middle">${escapeHtml(c.label)}</text>`
+              : ""
+          }
+        `
+          )
+          .join("")}
+      </svg>
+    `;
+
+    wrap.querySelectorAll("[data-hidx]").forEach((dot) => {
+      const c = coords[Number(dot.getAttribute("data-hidx"))];
+      dot.addEventListener("mousemove", (e) =>
+        showTooltip(
+          e,
+          `${escapeHtml(c.fullTime)}<br>Health: <strong>${c.score}/100</strong> · Spend: <strong>${usd(c.spend)}</strong><br>${c.res} items · ${c.regions} region(s)`
+        )
+      );
+      dot.addEventListener("mouseleave", hideTooltip);
+    });
+  } catch {
+    wrap.innerHTML = `<p class="rec-rationale">Historical trend available when served via dashboard/serve.py.</p>`;
+  }
+}
+
+/* ---------- Tag Compliance Matrix ---------- */
+function renderTagCompliance(data) {
+  const tc = data.tag_compliance || {
+    overall_compliance_pct: 100,
+    total_taggable_resources: 0,
+    per_tag: {},
+    non_compliant_resources: [],
+  };
+  document.getElementById("tag-overall-badge").textContent = `${tc.overall_compliance_pct}% Core Compliant`;
+
+  const container = document.getElementById("tag-compliance-panel");
+  const rows = Object.entries(tc.per_tag || {});
+  container.innerHTML = `
+    <div class="posture-list">
+      ${rows
+        .map(([tagName, info]) => {
+          const pct = Number(info.compliance_pct || 0);
+          const grad =
+            pct >= 90
+              ? "linear-gradient(90deg, #0ea5e9, #10b981)"
+              : pct >= 50
+              ? "linear-gradient(90deg, #f59e0b, #fbbf24)"
+              : "linear-gradient(90deg, #ef4444, #f97316)";
+          return `
+            <div class="posture-row">
+              <div class="posture-meta">
+                <span>Tag: <code>${escapeHtml(tagName)}</code></span>
+                <strong>${info.tagged}/${info.total} (${pct}%)</strong>
+              </div>
+              <div class="meter-track">
+                <div class="meter-fill" data-target="${pct}" style="background:${grad}"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+    ${
+      (tc.non_compliant_resources || []).length
+        ? `<p class="rec-rationale" style="margin-top:0.75rem">Untagged gaps: ${tc.non_compliant_resources
+            .map((n) => `${escapeHtml(n.resource)} (missing ${escapeHtml(n.missing_tags.join(", "))})`)
+            .join("; ")}</p>`
+        : `<p class="rec-rationale" style="margin-top:0.75rem">✅ All ${tc.total_taggable_resources} taggable resource(s) satisfy core FinOps tags (Project, Environment, ManagedBy).</p>`
+    }
+  `;
+
+  requestAnimationFrame(() => {
+    container.querySelectorAll(".meter-fill").forEach((bar) => {
+      bar.style.width = `${bar.getAttribute("data-target")}%`;
+    });
+  });
+}
+
+/* ---------- Safe Dry-Run Remediation Plan ---------- */
+function renderRemediationPlan(data) {
+  const list = data.remediation_plan || [];
+  const container = document.getElementById("remediation-list");
+  if (!list.length) {
+    container.innerHTML = `
+      <div class="clean-state">
+        <span>🛡️</span>
+        <div>
+          <strong>No Cleanup Needed</strong><br />
+          Zero orphaned volumes, idle EIPs, or non-compliant compute resources require remediation.
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  container.innerHTML = list
+    .map(
+      (item) => `
+      <div class="rec-card">
+        <div class="rec-top">
+          <div>
+            <div class="rec-title">${escapeHtml(item.id)} · ${escapeHtml(item.title)}</div>
+            <div class="rec-tags">
+              <span class="pill env-pill">${escapeHtml(item.safety_level)}</span>
+              ${item.requires_snapshot ? '<span class="pill sev-medium">Snapshot First</span>' : ""}
+            </div>
+          </div>
+          ${item.estimated_monthly_savings_usd > 0 ? `<div class="savings-tag">Save ${usd(item.estimated_monthly_savings_usd)}/mo</div>` : ""}
+        </div>
+        <pre class="patch-box">${escapeHtml(item.command)}</pre>
+        <p class="rec-reliability">Rollback: ${escapeHtml(item.rollback_note)}</p>
+        <button class="copy-btn" data-rem-cmd="${escapeHtml(item.command)}">Copy Dry-Run Command</button>
+      </div>
+    `
+    )
+    .join("");
+
+  container.querySelectorAll("[data-rem-cmd]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(btn.getAttribute("data-rem-cmd") || "");
+      showToast("Dry-run remediation command copied.");
+    });
+  });
+}
+
+/* ---------- Live Policy-as-Code & Drift Audit Runner ---------- */
+function renderPolicyAudit(result) {
+  const container = document.getElementById("policy-audit-panel");
+  if (!result) {
+    container.innerHTML = `<div class="clean-state"><span>🔍</span><div>Click <strong>Run Live Audit</strong> to execute Policy-as-Code guardrails, <code>terraform fmt</code>, and live Terraform drift detection.</div></div>`;
+    return;
+  }
+
+  const driftBadge =
+    result.drift_status === "in_sync"
+      ? '<span class="badge-ok">IN SYNC (0 DRIFT)</span>'
+      : result.drift_status === "drift_detected"
+      ? '<span class="badge-danger">DRIFT DETECTED</span>'
+      : `<span class="badge-warn">${escapeHtml(result.drift_status.toUpperCase())}</span>`;
+
+  container.innerHTML = `
+    <div class="policy-list">
+      ${(result.checks || [])
+        .map(
+          (c) => `
+        <div class="policy-item">
+          <div>
+            <strong>${escapeHtml(c.rule)}</strong>
+            <span class="policy-cat">${escapeHtml(c.category)}</span>
+          </div>
+          ${c.passed ? '<span class="badge-ok">PASS</span>' : '<span class="badge-danger">FAIL</span>'}
+        </div>
+      `
+        )
+        .join("")}
+      <div class="policy-item">
+        <div>
+          <strong>Live Terraform Drift Check (lab)</strong>
+          <span class="policy-cat">${escapeHtml(result.drift_message)}</span>
+        </div>
+        ${driftBadge}
+      </div>
+    </div>
+  `;
+}
+
+async function runLiveAudit(checkLiveDrift = true) {
+  const btn = document.getElementById("run-audit-btn");
+  const lbl = document.getElementById("run-audit-label");
+  btn.disabled = true;
+  lbl.textContent = "Auditing...";
+
+  try {
+    const res = await fetch("/api/audit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ check_live_drift: checkLiveDrift }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+    renderPolicyAudit(body);
+    if (body.drift_items?.length && reportData) {
+      reportData.drift_items = body.drift_items;
+      renderDrift(reportData);
+    }
+    showToast(body.overall_passed ? "Policy & Drift Audit PASSED." : "Audit completed with findings.", !body.overall_passed);
+  } catch (err) {
+    showToast(`Audit failed: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+    lbl.textContent = "Run Live Audit";
+  }
+}
+
+/* ---------- Slack / Discord Webhook Dispatcher ---------- */
+async function triggerWebhook(previewOnly) {
+  const url = document.getElementById("webhook-url").value.trim();
+  const previewBox = document.getElementById("webhook-preview-box");
+  const sendBtn = document.getElementById("webhook-send-btn");
+  const sendLbl = document.getElementById("webhook-send-label");
+
+  if (!previewOnly && !url) {
+    return showToast("Enter a Slack or Discord webhook URL first.", true);
+  }
+
+  sendBtn.disabled = true;
+  if (!previewOnly) sendLbl.textContent = "Sending...";
+
+  try {
+    const res = await fetch("/api/notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ webhook_url: url, preview_only: previewOnly }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+
+    if (previewOnly) {
+      previewBox.textContent = JSON.stringify(body.payload, null, 2);
+      previewBox.classList.remove("hidden");
+      showToast(`Previewed ${body.provider.toUpperCase()} webhook payload.`);
+    } else {
+      showToast(`Live alert delivered to ${body.provider.toUpperCase()} (HTTP ${body.status_code}).`);
+    }
+  } catch (err) {
+    showToast(`Webhook failed: ${err.message}`, true);
+  } finally {
+    sendBtn.disabled = false;
+    sendLbl.textContent = "Send Live Alert";
+  }
+}
+
 function renderAll(data) {
   reportData = data;
   renderHeaderAndKpis(data);
@@ -897,8 +1238,12 @@ function renderAll(data) {
   renderBudgetMonitor(data);
   renderGreenOps(data);
   renderDrift(data);
+  renderMultiRegionMatrix(data);
+  renderTagCompliance(data);
+  renderRemediationPlan(data);
   renderResourceTab();
   renderRecommendations();
+  loadAndRenderHistory();
 }
 
 async function loadReport() {
@@ -911,31 +1256,47 @@ async function loadReport() {
   renderAll(await res.json());
 }
 
-async function triggerLiveRefresh() {
+async function triggerLiveRefresh(scanAllOverride = null) {
   const btn = document.getElementById("refresh-btn");
+  const scanAllBtn = document.getElementById("scan-all-btn");
   const label = document.getElementById("refresh-label");
+  const scanAllLbl = document.getElementById("scan-all-label");
   btn.disabled = true;
+  scanAllBtn.disabled = true;
   btn.classList.add("spinning");
-  label.textContent = "Syncing...";
+  if (scanAllOverride === true) {
+    scanAllLbl.textContent = "Sweeping Regions...";
+  } else {
+    label.textContent = "Syncing...";
+  }
 
   try {
-    const res = await fetch("/api/refresh", { method: "POST" });
+    const bodyPayload = scanAllOverride === null ? {} : { scan_all_regions: scanAllOverride };
+    const res = await fetch("/api/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bodyPayload),
+    });
     const fresh = await res.json();
     if (!res.ok) throw new Error(fresh.error || `HTTP ${res.status}`);
     renderAll(fresh);
-    showToast(`Live AWS telemetry refreshed for account ${fresh.account_id}.`);
+    const rCount = (fresh.scanned_regions || [fresh.region]).length;
+    showToast(`Live AWS telemetry synced across ${rCount} region(s) for account ${fresh.account_id}.`);
   } catch (err) {
     showToast(`Live sync failed: ${err.message}`, true);
   } finally {
     btn.disabled = false;
+    scanAllBtn.disabled = false;
     btn.classList.remove("spinning");
     label.textContent = "Sync Live";
+    scanAllLbl.textContent = "Scan All Regions";
   }
 }
 
 async function init() {
   initTheme();
   updateSimulator();
+  renderPolicyAudit(null);
 
   // Simulator listeners
   ["sim-instance", "sim-count", "sim-nat", "sim-ebs", "sim-region", "sim-schedule", "sim-gp3", "sim-rightsize"].forEach(
@@ -951,8 +1312,15 @@ async function init() {
   document.getElementById("close-connect-btn").addEventListener("click", closeConnectModal);
   document.getElementById("cancel-connect-btn").addEventListener("click", closeConnectModal);
   document.getElementById("connect-form").addEventListener("submit", handleConnectSubmit);
-  document.getElementById("refresh-btn").addEventListener("click", triggerLiveRefresh);
+  document.getElementById("refresh-btn").addEventListener("click", () => triggerLiveRefresh(false));
+  document.getElementById("scan-all-btn").addEventListener("click", () => triggerLiveRefresh(true));
   document.getElementById("export-btn").addEventListener("click", exportMarkdownReport);
+  document.getElementById("run-audit-btn").addEventListener("click", () => runLiveAudit(true));
+  document.getElementById("webhook-preview-btn").addEventListener("click", () => triggerWebhook(true));
+  document.getElementById("webhook-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    triggerWebhook(false);
+  });
 
   document.getElementById("connect-modal").addEventListener("click", (e) => {
     if (e.target.id === "connect-modal") closeConnectModal();

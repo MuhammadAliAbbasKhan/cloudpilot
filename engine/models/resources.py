@@ -130,6 +130,8 @@ class CloudInventory:
     daily_costs: list[DailyCostPoint] = field(default_factory=list)
     service_costs: list[ServiceCostItem] = field(default_factory=list)
     cost_explorer_status: str = "ok"
+    scanned_regions: list[str] = field(default_factory=list)
+    regional_breakdown: dict[str, dict[str, int]] = field(default_factory=dict)
     drift_items: list[DriftItem] = field(default_factory=list)
 
 
@@ -171,6 +173,10 @@ class FinOpsReport:
     service_costs: list[ServiceCostItem]
     cost_explorer_status: str
     greenops: dict[str, Any]
+    scanned_regions: list[str]
+    regional_breakdown: dict[str, dict[str, int]]
+    tag_compliance: dict[str, Any]
+    remediation_plan: list[dict[str, Any]]
     resources: dict[str, Any]
     recommendations: list[Recommendation]
     drift_items: list[DriftItem]

@@ -6,6 +6,7 @@ uses temporary STS credentials via `aws sts assume-role` onto `cloudpilot-finops
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -404,33 +405,47 @@ def _collect_cost_explorer(
     return daily_points, services, status
 
 
-def collect_live_inventory(
-    region: str = "eu-north-1",
-    profile: str | None = None,
-    role_arn: str | None = None,
-    auto_assume_role: bool = True,
-    access_key_id: str | None = None,
-    secret_access_key: str | None = None,
-    session_token: str | None = None,
-) -> CloudInventory:
-    """Collect 100% live AWS telemetry across services for ANY connected AWS account."""
-    env = _build_aws_env(
-        region=region,
-        profile=profile,
-        role_arn=role_arn,
-        auto_assume_role=auto_assume_role,
-        access_key_id=access_key_id,
-        secret_access_key=secret_access_key,
-        session_token=session_token,
+DEFAULT_FALLBACK_REGIONS = [
+    "eu-north-1",
+    "eu-west-1",
+    "eu-central-1",
+    "us-east-1",
+    "us-east-2",
+    "us-west-2",
+    "ap-southeast-1",
+    "ap-south-1",
+]
+
+
+def _list_enabled_regions(env: dict[str, str], primary_region: str) -> list[str]:
+    data, err = _run_aws_json(
+        [
+            "ec2",
+            "describe-regions",
+            "--region",
+            primary_region,
+            "--filters",
+            "Name=opt-in-status,Values=opt-in-not-required,opted-in",
+        ],
+        env=env,
+        ignore_errors=True,
     )
-    identity, err = _run_aws_json(["sts", "get-caller-identity"], env=env)
-    if err or not identity:
-        raise RuntimeError(f"Failed AWS STS get-caller-identity: {err}")
+    if err or not data or not data.get("Regions"):
+        regions = list(DEFAULT_FALLBACK_REGIONS)
+        if primary_region not in regions:
+            regions.insert(0, primary_region)
+        return regions
+    regions = sorted(r["RegionName"] for r in data["Regions"] if r.get("RegionName"))
+    if primary_region in regions:
+        regions.remove(primary_region)
+        regions.insert(0, primary_region)
+    return regions
 
-    account_id = identity["Account"]
-    identity_arn = identity["Arn"]
 
-    # EC2 instances
+def _collect_single_region_compute_and_net(
+    env: dict[str, str], region: str
+) -> dict[str, Any]:
+    """Collect EC2, EBS, EIP, VPC, and Security Groups for one AWS region."""
     ec2_data, _ = _run_aws_json(
         ["ec2", "describe-instances", "--region", region], env=env, ignore_errors=True
     )
@@ -451,7 +466,7 @@ def collect_live_inventory(
             instances.append(
                 EC2InstanceMetric(
                     instance_id=inst["InstanceId"],
-                    name=tags.get("Name", inst["InstanceId"]),
+                    name=f"{tags.get('Name', inst['InstanceId'])} [{region}]",
                     environment=tags.get("Environment", "untagged"),
                     instance_type=itype,
                     state=state,
@@ -463,7 +478,6 @@ def collect_live_inventory(
                 )
             )
 
-    # EBS volumes
     vol_data, _ = _run_aws_json(
         ["ec2", "describe-volumes", "--region", region], env=env, ignore_errors=True
     )
@@ -485,7 +499,6 @@ def collect_live_inventory(
             )
         )
 
-    # Elastic IPs
     eip_data, _ = _run_aws_json(
         ["ec2", "describe-addresses", "--region", region], env=env, ignore_errors=True
     )
@@ -501,12 +514,97 @@ def collect_live_inventory(
             )
         )
 
+    vpcs, sgs = _collect_vpcs_and_sgs(env, region)
+    zombies = (
+        sum(1 for v in volumes if v.state == "available")
+        + sum(1 for e in eips if not e.associated)
+        + sum(1 for i in instances if i.state == "running" and i.avg_cpu_7d < 5.0)
+    )
+    return {
+        "region": region,
+        "ec2": instances,
+        "ebs": volumes,
+        "eips": eips,
+        "vpcs": vpcs,
+        "sgs": sgs,
+        "summary": {
+            "ec2": len(instances),
+            "ebs": len(volumes),
+            "eips": len(eips),
+            "vpcs": len(vpcs),
+            "sgs": len(sgs),
+            "zombies": zombies,
+        },
+    }
+
+
+def collect_live_inventory(
+    region: str = "eu-north-1",
+    profile: str | None = None,
+    role_arn: str | None = None,
+    auto_assume_role: bool = True,
+    access_key_id: str | None = None,
+    secret_access_key: str | None = None,
+    session_token: str | None = None,
+    scan_all_regions: bool = False,
+) -> CloudInventory:
+    """Collect 100% live AWS telemetry across one or ALL enabled AWS regions."""
+    env = _build_aws_env(
+        region=region,
+        profile=profile,
+        role_arn=role_arn,
+        auto_assume_role=auto_assume_role,
+        access_key_id=access_key_id,
+        secret_access_key=secret_access_key,
+        session_token=session_token,
+    )
+    identity, err = _run_aws_json(["sts", "get-caller-identity"], env=env)
+    if err or not identity:
+        raise RuntimeError(f"Failed AWS STS get-caller-identity: {err}")
+
+    account_id = identity["Account"]
+    identity_arn = identity["Arn"]
+
+    target_regions = _list_enabled_regions(env, region) if scan_all_regions else [region]
+
+    instances: list[EC2InstanceMetric] = []
+    volumes: list[EBSVolumeInfo] = []
+    eips: list[ElasticIPInfo] = []
+    vpcs: list[VPCInfo] = []
+    security_groups: list[SecurityGroupInfo] = []
+    regional_breakdown: dict[str, dict[str, int]] = {}
+
+    if len(target_regions) == 1:
+        res = _collect_single_region_compute_and_net(env, target_regions[0])
+        instances.extend(res["ec2"])
+        volumes.extend(res["ebs"])
+        eips.extend(res["eips"])
+        vpcs.extend(res["vpcs"])
+        security_groups.extend(res["sgs"])
+        regional_breakdown[res["region"]] = res["summary"]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            futures = {
+                pool.submit(_collect_single_region_compute_and_net, env, r): r
+                for r in target_regions
+            }
+            for fut in concurrent.futures.as_completed(futures):
+                res = fut.result()
+                instances.extend(res["ec2"])
+                volumes.extend(res["ebs"])
+                eips.extend(res["eips"])
+                vpcs.extend(res["vpcs"])
+                security_groups.extend(res["sgs"])
+                regional_breakdown[res["region"]] = res["summary"]
+
     s3_buckets = _collect_s3_buckets(env)
     dynamodb_tables = _collect_dynamodb_tables(env, region)
     budgets = _collect_budgets(env, account_id)
     iam_summary = _collect_iam_summary(env)
-    vpcs, security_groups = _collect_vpcs_and_sgs(env, region)
     daily_costs, service_costs, ce_status = _collect_cost_explorer(env)
+
+    # Sort regional breakdown with primary region first
+    ordered_breakdown = {r: regional_breakdown[r] for r in target_regions if r in regional_breakdown}
 
     return CloudInventory(
         account_id=account_id,
@@ -525,6 +623,8 @@ def collect_live_inventory(
         daily_costs=daily_costs,
         service_costs=service_costs,
         cost_explorer_status=ce_status,
+        scanned_regions=target_regions,
+        regional_breakdown=ordered_breakdown,
         drift_items=[],
     )
 

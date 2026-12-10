@@ -69,6 +69,7 @@ node_modules/
 out/
 dist/
 dashboard/data/*.json
+dashboard/data/*.db
 
 # Experiments data (large files)
 experiments/raw/
