@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudPilot — FinOps & Infrastructure Autopilot</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <div class="eyebrow">CLOUDPILOT FINOPS CONTROL PLANE</div>
+        <h1>Infrastructure Cost, Drift &amp; Reliability Dashboard</h1>
+      </div>
+      <div class="meta-badges" id="meta-badges">
+        <span class="badge">Loading telemetry...</span>
+      </div>
+    </header>
+
+    <section class="kpi-grid" id="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Monthly Spend</span>
+        <span class="kpi-value" id="kpi-spend">--</span>
+        <span class="kpi-sub" id="kpi-inventory">--</span>
+      </div>
+      <div class="kpi-card accent-green">
+        <span class="kpi-label">Potential Monthly Savings</span>
+        <span class="kpi-value" id="kpi-savings">--</span>
+        <span class="kpi-sub" id="kpi-savings-pct">--</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Annualized Savings</span>
+        <span class="kpi-value" id="kpi-annual">--</span>
+        <span class="kpi-sub">12-month projected impact</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">FinOps Health Score</span>
+        <span class="kpi-value" id="kpi-health">--</span>
+        <span class="kpi-sub" id="kpi-drift">--</span>
+      </div>
+    </section>
+
+    <section class="panel-grid">
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Savings Breakdown by Category</h2>
+        </div>
+        <div id="category-bars" class="bar-list"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h2>Infrastructure Drift Detection</h2>
+        </div>
+        <div id="drift-list" class="drift-list"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header controls-row">
+        <h2>Terraform Optimization &amp; Security Recommendations</h2>
+        <div class="filters">
+          <select id="filter-env" aria-label="Filter by environment">
+            <option value="all">All Environments</option>
+            <option value="lab">lab</option>
+            <option value="staging">staging</option>
+            <option value="prod">prod</option>
+          </select>
+          <select id="filter-severity" aria-label="Filter by severity">
+            <option value="all">All Severities</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+      </div>
+      <div id="recommendations-list" class="rec-list"></div>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
