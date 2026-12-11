@@ -5,6 +5,8 @@
 CloudPilot combines **Terraform**, **AWS**, **Policy-as-Code (OPA Rego + static guardrails)**, **GitHub Actions CI/CD**, a **zero-dependency Python FinOps & GreenOps Engine**, and an **interactive Light/Dark Mode Dashboard** to provision modular cloud infrastructure, sweep all enabled AWS regions for zombie waste and security risks, enforce reliability-safe cost optimizations, and generate copyable Terraform patches.
 
 > Built as a real-world FinOps + GreenOps + Platform Engineering platform (2026 standards)
+>
+> **Live Interactive Showcase (GitHub Pages — $0 Hosting):** https://muhammadaliabbaskhan.github.io/cloudpilot/
 
 ---
 

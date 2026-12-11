@@ -740,6 +740,57 @@ def collect_demo_inventory(
                 environment="prod",
             ),
         ],
+        dynamodb_tables=[
+            DynamoDBTableInfo(
+                name="cloudpilot-terraform-locks",
+                status="ACTIVE",
+                billing_mode="PAY_PER_REQUEST",
+                item_count=3,
+                size_bytes=1024,
+            )
+        ],
+        budgets=[
+            BudgetInfo(
+                name="cloudpilot-monthly-budget",
+                limit_usd=350.0,
+                actual_spend_usd=303.50,
+                forecasted_spend_usd=338.20,
+                time_unit="MONTHLY",
+            )
+        ],
+        vpcs=[
+            VPCInfo(
+                vpc_id="vpc-0demo111122223333",
+                cidr_block="10.10.0.0/16",
+                is_default=False,
+                state="available",
+                name="cloudpilot-lab-vpc",
+            )
+        ],
+        security_groups=[
+            SecurityGroupInfo(
+                group_id="sg-0demo444455556666",
+                group_name="cloudpilot-app-sg",
+                vpc_id="vpc-0demo111122223333",
+                open_ssh_world=False,
+                ingress_rule_count=1,
+            )
+        ],
+        iam_summary=IAMSummaryInfo(
+            users=["cloudpilot-admin"],
+            roles=["cloudpilot-finops-engine-role"],
+            custom_policies=["cloudpilot-finops-readonly", "cloudpilot-terraform-state-access"],
+        ),
+        daily_costs=[
+            DailyCostPoint(
+                date=(datetime.now(timezone.utc).date() - timedelta(days=14 - idx)).isoformat(),
+                amount_usd=amt,
+            )
+            for idx, amt in enumerate(
+                [9.4, 9.8, 10.1, 10.6, 11.2, 10.9, 10.4, 10.2, 11.5, 11.8, 10.7, 10.3, 9.9, 10.1]
+            )
+        ],
+        cost_explorer_status="active",
         drift_items=[
             DriftItem(
                 environment="staging",
